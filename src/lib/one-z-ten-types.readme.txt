@@ -1,1 +1,1 @@
-Wspólne polskie oznaczenie quizu i kontrakty plansz. Definiuje stałe dziesięciu stanowisk, pięciu szans, limitu 40 pytań finału i odczytu co sekundę. Typ migawki zawiera odpowiedź wyłącznie w polu ujawnionym lub części prowadzącego.
+Wspólne kontrakty plansz i odczyt co sekundę. Migawka `mode: "teams"` zawiera parę drużyn, po pięć żyć na start, aktualną turę, wynik i prywatny typ drużyny. Migawka `mode: "individual"` obsługuje dziesięć stanowisk i limit 40 pytań finału dla zapisanej wcześniej gry. Klucz odpowiedzi trafia do pola ujawnionego albo części prowadzącego.

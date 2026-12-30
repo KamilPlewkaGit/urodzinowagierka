@@ -4,9 +4,9 @@ import { useState } from "react";
 
 import { QuizBoard } from "@/components/one-z-ten-screen";
 import { useSegmentCommand } from "@/components/segment-command";
-import { getTeam } from "@/lib/constants";
+import { getTeam, TEAMS } from "@/lib/constants";
 import type { GameSnapshot } from "@/lib/types";
-import { QUIZ_CONTESTANTS, QUIZ_FINAL_LIMIT, QUIZ_LIVES, type QuizQuestion } from "@/lib/one-z-ten-types";
+import { QUIZ_FINAL_LIMIT, QUIZ_LIVES, type IndividualQuizSnapshot, type QuizQuestion, type TeamQuizSnapshot } from "@/lib/one-z-ten-types";
 import type { QuizCommand } from "@/lib/one-z-ten-validation";
 import styles from "@/components/one-z-ten.module.css";
 
@@ -75,22 +75,113 @@ function BankReview() {
 }
 
 export function OneZTenAdmin({ snapshot, refresh }: { snapshot: GameSnapshot; refresh: () => Promise<void> }) {
-  const quiz = snapshot.quiz;
+  return snapshot.quiz.mode === "teams" ? <TeamQuizAdmin quiz={snapshot.quiz} refresh={refresh} /> :
+    <IndividualQuizAdmin quiz={snapshot.quiz} refresh={refresh} />;
+}
+
+function useQuizControls(revision: string, refresh: () => Promise<void>) {
+  const { send, pending, error } = useSegmentCommand<QuizCommand>(endpoint, revision, refresh);
+  const button = (label: string, command: QuizCommand, { primary = false, disabled = false, confirm }: {
+    primary?: boolean; disabled?: boolean; confirm?: string;
+  } = {}) => <button type="button" disabled={pending || disabled} className={primary ? "gold-button" : "secondary-button"}
+    onClick={() => { if (!confirm || window.confirm(confirm)) void send(command); }}>{label}</button>;
+  return { send, pending, error, button };
+}
+
+function TeamQuizAdmin({ quiz, refresh }: { quiz: TeamQuizSnapshot; refresh: () => Promise<void> }) {
+  const { send, pending, error, button } = useQuizControls(quiz.revision, refresh);
+  const [first, setFirst] = useState("");
+  const [second, setSecond] = useState("");
   const admin = quiz.admin;
-  const { send: submit, pending, error } = useSegmentCommand<QuizCommand>(endpoint, quiz.revision, refresh);
-  const [slots, setSlots] = useState<number[]>(() => Array<number>(QUIZ_CONTESTANTS).fill(0));
-  const [extra, setExtra] = useState("");
-  const [importError, setImportError] = useState("");
+  if (!admin) return null;
+  const teamA = TEAMS.find(({ id }) => id === first);
+  const teamB = TEAMS.find(({ id }) => id === second);
+  const winner = quiz.stage === "result" ? quiz.teams.find(({ lives }) => lives > 0) : undefined;
+  const canLoad = ["ready", "betting", "closed", "live"].includes(quiz.stage);
+
+  return <section className={styles.console} aria-label="Sterowanie segmentem 1 z 10">
+    <QuizBoard quiz={quiz} />
+    <article className={styles.tools}>
+      <h2>Prowadzenie pojedynku</h2>
+      <p>Drużyny mają po {QUIZ_LIVES} żyć i odpowiadają na zmianę. Błąd lub brak odpowiedzi odbiera jedno życie. Wygrywa drużyna, która ma jeszcze życie, gdy rywale stracą ostatnie.</p>
+      {admin.bankError && <p role="alert" className="form-error">{admin.bankError}</p>}
+      {quiz.stage === "setup" && <form onSubmit={(event) => {
+        event.preventDefault();
+        if (teamA && teamB && teamA.id !== teamB.id && window.confirm("Zatwierdzić parę drużyn i wylosować kolejność pytań?")) {
+          void send({ action: "configure", teamIds: [teamA.id, teamB.id] });
+        }
+      }}>
+        <div className={styles.slots}>
+          <label className="field-label">Drużyna rozpoczynająca
+            <select className="text-input" value={first} required onChange={(event) => setFirst(event.target.value)}>
+              <option value="">Wybierz drużynę</option>
+              {TEAMS.map(({ id, name }) => <option key={id} value={id} disabled={id === second}>{name}</option>)}
+            </select>
+          </label>
+          <label className="field-label">Druga drużyna
+            <select className="text-input" value={second} required onChange={(event) => setSecond(event.target.value)}>
+              <option value="">Wybierz drużynę</option>
+              {TEAMS.map(({ id, name }) => <option key={id} value={id} disabled={id === first}>{name}</option>)}
+            </select>
+          </label>
+        </div>
+        <button className="gold-button" type="submit" disabled={pending || Boolean(admin.bankError) ||
+          !teamA || !teamB || teamA.id === teamB.id}>Zatwierdź drużyny</button>
+      </form>}
+      {["ready", "betting", "closed"].includes(quiz.stage) && <div className={styles.actions}>
+        {quiz.stage === "ready" && button("Otwórz zakłady", { action: "open-betting" })}
+        {quiz.stage === "betting" && button("Zamknij zakłady", { action: "close-betting" })}
+        {button("Rozpocznij pojedynek", { action: "start" },
+          { primary: true, confirm: quiz.stage === "betting" ? "Zamknąć zakłady i rozpocząć pojedynek?" : undefined })}
+        <span>Przyjęte zakłady · {admin.betCount}</span>
+      </div>}
+      {quiz.stage === "live" && <>
+        <div className={styles.actions}>
+          {quiz.step === "question" && button("Pokaż pytanie", { action: "show" }, { primary: true, disabled: admin.remaining === 0 })}
+          {quiz.step === "answer" && <>
+            {button("Poprawna", { action: "judge", verdict: "correct" }, { primary: true })}
+            {button("Błędna · −1 życie", { action: "judge", verdict: "wrong" })}
+            {button("Brak odpowiedzi · −1 życie", { action: "judge", verdict: "timeout" })}
+            {quiz.timer ? button("Zatrzymaj zegar", { action: "stop-timer" }) : button("Włącz zegar", { action: "start-timer" })}
+          </>}
+          {quiz.step === "review" && <>
+            {admin.canReveal && button("Odsłoń odpowiedź", { action: "reveal" })}
+            {button("Zatwierdź i przejdź dalej", { action: "advance" }, { primary: true })}
+            {admin.canUndo && button("Cofnij ostatnią ocenę", { action: "undo" })}
+          </>}
+        </div>
+        {quiz.question && <div className={styles.answer}>
+          <p>Poprawna odpowiedź · pytanie {quiz.question.id}</p><strong>{admin.answer}</strong>
+          {admin.notes.map((note) => <p key={note}>{note}</p>)}
+        </div>}
+        <form className={styles.filters} onSubmit={(event) => {
+          event.preventDefault();
+          const response = Number(new FormData(event.currentTarget).get("response"));
+          void send({ action: "answer-time", response });
+        }}>
+          <label>Odpowiedź (s) <input name="response" type="number" min={1} max={60} defaultValue={admin.responseSeconds} required /></label>
+          <button className="secondary-button" type="submit" disabled={pending}>Zapisz czas</button>
+        </form>
+      </>}
+      {winner && button(`Potwierdź wygraną drużyny ${getTeam(winner.id).name} · +1 punkt`,
+        { action: "confirm", teamId: winner.id }, { primary: true })}
+      {quiz.stage === "confirmed" && button("Rozlicz żetony", { action: "settle" },
+        { primary: true, confirm: "Rozliczyć przyjęte zakłady według zapisanego składu?" })}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </article>
+    <BankReview />
+    {canLoad && <QuestionPool remaining={admin.remaining} low={admin.remaining <= 10} pending={pending} submit={send} />}
+  </section>;
+}
+
+function IndividualQuizAdmin({ quiz, refresh }: { quiz: IndividualQuizSnapshot; refresh: () => Promise<void> }) {
+  const admin = quiz.admin;
+  const { button, send: submit, pending, error } = useQuizControls(quiz.revision, refresh);
   const [winner, setWinner] = useState<number | null>(null);
   if (!admin) return null;
   const active = ["first", "second", "third"].includes(quiz.stage);
   const canLoad = ["ready", "betting", "closed", "first", "second", "third"].includes(quiz.stage);
-  const chosenTeams = new Set(snapshot.players.filter(({ id }) => slots.includes(id)).map(({ teamId }) => teamId));
   const player = (id: number) => quiz.contestants.find((contestant) => contestant.id === id);
-  const button = (label: string, command: QuizCommand, { primary = false, disabled = false, confirm }: {
-    primary?: boolean; disabled?: boolean; confirm?: string;
-  } = {}) => <button type="button" disabled={pending || disabled} className={primary ? "gold-button" : "secondary-button"}
-    onClick={() => { if (!confirm || window.confirm(confirm)) void submit(command); }}>{label}</button>;
 
   return <section className={styles.console} aria-label="Sterowanie segmentem 1 z 10">
     <QuizBoard quiz={quiz} />
@@ -98,27 +189,6 @@ export function OneZTenAdmin({ snapshot, refresh }: { snapshot: GameSnapshot; re
       <h2>Prowadzenie gry</h2>
       <p>Każdy zawodnik zaczyna z {QUIZ_LIVES} szansami. W etapie I dwie błędne odpowiedzi lub braki odpowiedzi oznaczają odpadnięcie, nawet gdy świecą jeszcze trzy lampki. Etap II zachowuje szanse. Finał daje pięć nowych szans i punkty za szanse zachowane po etapie II.</p>
       {admin.bankError && <p role="alert" className="form-error">{admin.bankError}</p>}
-      {quiz.stage === "setup" && <form onSubmit={(event) => {
-        event.preventDefault();
-        if (window.confirm("Zapisać dziesięć stanowisk i wylosować kolejność pytań?")) void submit({ action: "configure", playerIds: slots });
-      }}>
-        <p>Wybierz 10 różnych aktywnych graczy. Każda z czterech drużyn musi być reprezentowana.</p>
-        <div className={styles.slots}>
-          {slots.map((id, index) => <label key={index} className="field-label">Stanowisko {index + 1}
-            <select className="text-input" value={id || ""} required onChange={(event) => {
-              const selected = Number(event.target.value);
-              setSlots((current) => current.map((slot, position) => position === index ? selected : slot));
-            }}>
-              <option value="">Wybierz zawodnika</option>
-              {snapshot.players.map((candidate) => <option key={candidate.id} value={candidate.id} disabled={candidate.id !== id && slots.includes(candidate.id)}>
-                {candidate.nickname} · {getTeam(candidate.teamId).name}
-              </option>)}
-            </select>
-          </label>)}
-        </div>
-        <button className="gold-button" type="submit" disabled={pending || Boolean(admin.bankError) ||
-          slots.some((id) => !id) || new Set(slots).size !== QUIZ_CONTESTANTS || chosenTeams.size !== 4}>Zatwierdź skład</button>
-      </form>}
       {["ready", "betting", "closed"].includes(quiz.stage) && <div className={styles.actions}>
         {quiz.stage === "ready" && button("Otwórz zakłady", { action: "open-betting" })}
         {quiz.stage === "betting" && button("Zamknij zakłady", { action: "close-betting" })}
@@ -186,9 +256,18 @@ export function OneZTenAdmin({ snapshot, refresh }: { snapshot: GameSnapshot; re
       {error && <p className="form-error" role="alert">{error}</p>}
     </article>
     <BankReview />
-    {canLoad && <details className={styles.tools} open={admin.remaining <= QUIZ_FINAL_LIMIT - quiz.finalCount}>
-      <summary>Pula pytań · pozostało {admin.remaining}</summary>
-      <p>Etap II może trwać dowolnie długo. Zachowaj zapas na maksymalnie {QUIZ_FINAL_LIMIT} pytań finału. Po wyczerpaniu puli gra czeka na nowe pytania.</p>
+    {canLoad && <QuestionPool remaining={admin.remaining} low={admin.remaining <= QUIZ_FINAL_LIMIT - quiz.finalCount} pending={pending} submit={submit} />}
+  </section>;
+}
+
+function QuestionPool({ remaining, low, pending, submit }: {
+  remaining: number; low: boolean; pending: boolean; submit: (command: QuizCommand) => Promise<unknown>;
+}) {
+  const [extra, setExtra] = useState("");
+  const [importError, setImportError] = useState("");
+  return <details className={styles.tools} open={low}>
+      <summary>Pula pytań · pozostało {remaining}</summary>
+      <p>Po wyczerpaniu puli gra czeka na nowe pytania.</p>
       <label className="field-label">Dodatkowe pytania jako tablica JSON z polami id, category, question i answer
         <textarea className="text-input" rows={5} value={extra} onChange={(event) => setExtra(event.target.value)} />
       </label>
@@ -205,6 +284,5 @@ export function OneZTenAdmin({ snapshot, refresh }: { snapshot: GameSnapshot; re
         }
       }}>Zatwierdź dodatkowe pytania</button>
       {importError && <p className="form-error" role="alert">{importError}</p>}
-    </details>}
-  </section>;
+    </details>;
 }

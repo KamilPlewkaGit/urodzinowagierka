@@ -1,1 +1,1 @@
-Oryginalny wygląd planszy 1 z 10. Ustala siatkę dziesięciu stanowisk, widoczność pięciu lampek, wyróżnienie odpowiadającego i finalistów oraz czytelny układ dla 1920×1080 i telefonu. Respektuje ustawienie ograniczonego ruchu.
+Plansza 1 z 10 pokazuje obie drużyny obok siebie z pięcioma lampkami oraz wyróżnieniem odpowiadającej strony. Zapisana gra indywidualna korzysta z siatki stanowisk. Układ dostosowuje się do widowni i telefonu oraz respektuje ustawienie ograniczonego ruchu.

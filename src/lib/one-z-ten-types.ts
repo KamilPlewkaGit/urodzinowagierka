@@ -6,7 +6,7 @@ export const QUIZ_CONTESTANTS = 10;
 export const QUIZ_FINAL_LIMIT = 40;
 export const QUIZ_POLL_INTERVAL_MS = 1_000;
 
-export type QuizStage = "setup" | "ready" | "betting" | "closed" | "first" | "second" | "third" | "qualification-blocked" | "result" | "confirmed" | "settled" | "void";
+export type QuizStage = "setup" | "ready" | "betting" | "closed" | "live" | "first" | "second" | "third" | "qualification-blocked" | "result" | "confirmed" | "settled" | "void";
 export type QuizStep = "question" | "nominate" | "answer" | "buzz" | "review" | "advance";
 export type QuizVerdict = "correct" | "wrong" | "timeout" | "no-buzz";
 export type QuizTimerKind = "answer" | "nominate" | "buzz";
@@ -23,7 +23,16 @@ export type QuizContestant = {
   points: number;
 };
 
-export type QuizSnapshot = {
+export type QuizBet<Target> = {
+  target: Target;
+  result: "pending" | "won" | "lost" | "refunded";
+  payout: string;
+};
+
+type QuizPublicQuestion = Pick<QuizQuestion, "id" | "category" | "question"> & { revealedAnswer?: string };
+
+export type IndividualQuizSnapshot = {
+  mode: "individual";
   revision: string;
   runId: string | null;
   stage: QuizStage;
@@ -41,11 +50,11 @@ export type QuizSnapshot = {
   timer: { kind: QuizTimerKind; endsAt: number } | null;
   serverTime: number;
   verdict: QuizVerdict | null;
-  question: (Pick<QuizQuestion, "id" | "category" | "question"> & { revealedAnswer?: string }) | null;
+  question: QuizPublicQuestion | null;
   winner: number | null;
   winnerOptions: number[];
   mayBet: boolean;
-  bet: { target: number; result: "pending" | "won" | "lost" | "refunded"; payout: string } | null;
+  bet: QuizBet<number> | null;
   admin?: {
     answer: string | null;
     notes: string[];
@@ -63,3 +72,18 @@ export type QuizSnapshot = {
     betCount: number;
   };
 };
+
+export type TeamQuizSnapshot = Pick<IndividualQuizSnapshot,
+  "revision" | "runId" | "timer" | "serverTime" | "verdict" | "question" | "mayBet"> & {
+  mode: "teams";
+  stage: "setup" | "ready" | "betting" | "closed" | "live" | "result" | "confirmed" | "settled";
+  step: "question" | "answer" | "review" | null;
+  teams: { id: TeamId; lives: number }[];
+  respondingTeamId: TeamId | null;
+  winnerTeamId: TeamId | null;
+  bet: QuizBet<TeamId> | null;
+  admin?: Pick<NonNullable<IndividualQuizSnapshot["admin"]>,
+    "answer" | "notes" | "remaining" | "bankError" | "canUndo" | "canReveal" | "responseSeconds" | "betCount">;
+};
+
+export type QuizSnapshot = IndividualQuizSnapshot | TeamQuizSnapshot;

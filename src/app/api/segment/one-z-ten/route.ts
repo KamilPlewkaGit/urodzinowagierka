@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
     if (!session) return NextResponse.json({ error: "Sesja wygasła. Zaloguj się ponownie." }, { status: 401 });
     if (session.role === "observer") return NextResponse.json({ error: "Widok obserwatora jest tylko do odczytu." }, { status: 403 });
     const parsed = quizActionSchema.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return NextResponse.json({ error: "Nieprawidłowe dane. Sprawdź wybór zawodników, ustawienia lub format pytań." }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: "Nieprawidłowe dane. Sprawdź wybór drużyn, ustawienia lub format pytań." }, { status: 400 });
     const { action } = parsed.data.command;
     const playerAction = action === "buzz" || action === "bet";
     if (playerAction ? session.role !== "player" : session.role !== "admin") {

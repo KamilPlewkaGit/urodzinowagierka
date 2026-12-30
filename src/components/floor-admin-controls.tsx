@@ -49,8 +49,8 @@ export function FloorAdminControls({ snapshot, onRefresh }: FloorAdminControlsPr
   const preload = useFloorPreload(floor.preloadVersion !== null && floor.stage !== "results", true, { version: floor.preloadVersion });
   const selectedCategory = floor.categories?.find(({ id }) => id === categoryId);
   const normalize = (value: string) => value.toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ł", "l");
-  const visibleCategories = floor.categories?.filter(({ name, instructions }) =>
-    normalize(name + " " + instructions).includes(normalize(search.trim())));
+  const visibleCategories = floor.categories?.filter(({ id, name, instructions }) =>
+    normalize(id.replaceAll("-", " ") + " " + name + " " + instructions).includes(normalize(search.trim())));
   const category = floor.content;
   const teamA = duel?.teamAId ? getTeam(duel.teamAId) : null;
   const teamB = duel?.teamBId ? getTeam(duel.teamBId) : null;
@@ -112,6 +112,7 @@ export function FloorAdminControls({ snapshot, onRefresh }: FloorAdminControlsPr
         {floor.stage === "betting" && floor.preloadVersion && <FloorPreloadProgress preload={preload} admin />}
         {floor.stage === "intro" ? <>
           <span className="panel-index">THE FLOOR / START</span><h2>{THE_FLOOR_TITLE}</h2>
+          <p>Przed każdym pojedynkiem wybierzesz drużyny i wariant z pełnego katalogu The Floor, np. Znajome twarze.</p>
           <p>{STANDARD_DUEL_BET_DESCRIPTION}</p>
           <button className="gold-button start-button" onClick={() => post("start", "/api/segment/floor/start")} disabled={pending !== null || !floor.categories?.some(({ itemCount }) => itemCount > 0)}>Rozpocznij segment</button>
           {floor.catalogErrors?.map((issue) => <p key={issue} className="form-error">{issue}</p>)}
@@ -122,7 +123,7 @@ export function FloorAdminControls({ snapshot, onRefresh }: FloorAdminControlsPr
           <fieldset className="team-fieldset"><legend>Wybierz pierwszą drużynę</legend><div className="team-grid">{TEAMS.map((team) => <TeamChoice key={team.id} team={team} selected={teamAId === team.id} onSelect={() => { setTeamAId(team.id); if (teamBId === team.id) setTeamBId(null); }} disabled={pending !== null} />)}</div></fieldset>
           <fieldset className="team-fieldset"><legend>Wybierz drugą drużynę</legend><div className="team-grid">{TEAMS.map((team) => <TeamChoice key={team.id} team={team} selected={teamBId === team.id} onSelect={() => setTeamBId(team.id)} disabled={pending !== null || teamAId === team.id} />)}</div></fieldset>
           <fieldset className="team-fieldset">
-            <legend>Konkurencja na ten pojedynek</legend>
+            <legend>Wariant The Floor na ten pojedynek</legend>
             <label className="field-label">Szukaj kategorii <input className="text-input" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
             <div className="team-grid">
               {visibleCategories?.map((entry) => (

@@ -60,4 +60,6 @@
 .buzz { width: 100%; min-height: 4rem; justify-content: center; font-size: 1.15rem; }
 @media (max-width: 750px) { .podiums { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 430px) { .podiums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.podiums.teamPodiums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.teamPodiums li { min-height: 5.5rem; }
 @media (prefers-reduced-motion: reduce) { .lights i { transition: none; } }

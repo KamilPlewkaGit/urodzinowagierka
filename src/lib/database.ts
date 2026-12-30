@@ -5,7 +5,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { defaults, neon, type NeonQueryPromise } from "@neondatabase/serverless";
 
 import { getQuizBank } from "@/lib/one-z-ten-bank";
-import { changeQuiz, makeQuiz, QuizConflict, quizSnapshot, type QuizBetView, type StoredQuiz } from "@/lib/one-z-ten";
+import { changeQuiz, changeTeamQuiz, makeTeamQuiz, QuizConflict, quizSnapshot, teamQuizSnapshot, type StoredQuiz, type StoredTeamQuiz } from "@/lib/one-z-ten";
+import type { QuizBet } from "@/lib/one-z-ten-types";
 import type { QuizAction } from "@/lib/one-z-ten-validation";
 import { compareChipBalances } from "@/lib/chips";
 import { CHARADES_BET_STAKE, GOLD_SIX_POINTS_PER_HIT, LEGACY_DUEL_BET_STAKE, STANDARD_DUEL_BET_STAKE, STARTING_TOKENS, TEAM_IDS } from "@/lib/constants";
@@ -128,8 +129,8 @@ type MelodiaSongRow = { id: number; sequence: number; stage: MelodiaSongStage; w
 type MelodiaTeamScoreRow = { team_id: TeamId; points: number };
 type SnapshotQuery<Row> = NeonQueryPromise<false, false, Row[]>;
 type FamiliadaRow = { familiada_state: StoredFamiliada | null; familiada_revision: string };
-type QuizRow = { quiz_state: StoredQuiz | null; quiz_revision: string };
-type QuizViewerBet = { count: number; target: number | null; result: QuizBetView["result"] | null; payout: string | null };
+type QuizRow = { quiz_state: StoredQuiz | StoredTeamQuiz | null; quiz_revision: string };
+type QuizViewerBet = { count: number; target: number | null; target_team_id: TeamId | null; result: QuizBet<number>["result"] | null; payout: string | null };
 type FinaleRow = { finale_state: StoredFinale | null; finale_revision: string };
 type AlkoholicyRow = { alkoholicy_state: AlkoholicyProgress | null; alkoholicy_revision: string };
 type GoldRow = { gold_state: GoldProgress | null; gold_revision: string };
@@ -195,6 +196,10 @@ function overallTeamScores(sql: ReturnType<typeof database>) {
       CROSS JOIN LATERAL jsonb_array_elements(game.quiz_state->'play'->'contestants') AS roster(winner)
       WHERE game.id = 1 AND winner->>'id' = game.quiz_state->'play'->>'winner'
         AND game.quiz_state->'play'->>'stage' IN ('confirmed', 'settled')
+      UNION ALL
+      SELECT quiz_state->'play'->>'winnerTeamId', 1 FROM game_state
+      WHERE id = 1 AND quiz_state->>'mode' = 'teams'
+        AND quiz_state->'play'->>'stage' IN ('confirmed', 'settled')
     ), earned AS (
       SELECT team_id, SUM(points) AS points FROM victories GROUP BY team_id
     )
@@ -1380,13 +1385,26 @@ export async function ensureDatabase() {
         CREATE TABLE IF NOT EXISTS quiz_bets (
           run_id UUID NOT NULL,
           bettor_id BIGINT NOT NULL REFERENCES players(id),
-          target_id BIGINT NOT NULL REFERENCES players(id),
+          target_id BIGINT REFERENCES players(id),
           stake NUMERIC(20,4) NOT NULL CHECK (stake = 4),
           result TEXT NOT NULL DEFAULT 'pending' CHECK (result IN ('pending', 'won', 'lost', 'refunded')),
           payout NUMERIC(20,4) NOT NULL DEFAULT 0,
           settled_at TIMESTAMPTZ,
           PRIMARY KEY (run_id, bettor_id)
         )
+      `;
+      await sql`
+        DO $$
+        BEGIN
+          ALTER TABLE quiz_bets ADD COLUMN IF NOT EXISTS target_team_id VARCHAR(16);
+          ALTER TABLE quiz_bets ALTER COLUMN target_id DROP NOT NULL;
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'quiz_bets'::regclass AND conname = 'quiz_bets_target_check') THEN
+            ALTER TABLE quiz_bets ADD CONSTRAINT quiz_bets_target_check CHECK (
+              num_nonnulls(target_id, target_team_id) = 1
+              AND (target_team_id IS NULL OR target_team_id IN ('royal', 'ruby', 'emerald', 'onyx'))
+            );
+          END IF;
+        END $$;
       `;
       await sql`
         CREATE TABLE IF NOT EXISTS quiz_chip_transfers (
@@ -2189,6 +2207,7 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     sql`
       SELECT COUNT(*)::INTEGER AS count,
         MAX(target_id) FILTER (WHERE bettor_id = ${viewerPlayerId ?? null}::BIGINT) AS target,
+        MAX(target_team_id) FILTER (WHERE bettor_id = ${viewerPlayerId ?? null}::BIGINT) AS target_team_id,
         MAX(result) FILTER (WHERE bettor_id = ${viewerPlayerId ?? null}::BIGINT) AS result,
         (MAX(payout) FILTER (WHERE bettor_id = ${viewerPlayerId ?? null}::BIGINT))::TEXT AS payout
       FROM quiz_bets
@@ -2205,6 +2224,8 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     throw new Error("Game state could not be loaded.");
   }
   const game = toGameState(gameRows[0]);
+  const { quiz_state: quizState, quiz_revision: quizRevision, server_time_ms: quizServerTime } = gameRows[0];
+  const isQuizAdmin = isAdmin && game.activeSegment === "one-z-ten";
   const quizBankError = isAdmin && game.activeSegment === "one-z-ten"
     ? await getQuizBank().then(() => null, () => "Bank pytań ma błędny format lub jest niedostępny. Sprawdź plik źródłowy.")
     : null;
@@ -2337,10 +2358,11 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     },
     goldChallenge: getGoldSnapshot(gameRows[0].gold_state, gameRows[0].gold_revision, players, goldVotes, goldStakes, viewerPlayerId, isAdmin),
     goldSix: getGoldNumberSnapshot(gameRows[0].gold_six_state, gameRows[0].gold_six_revision, goldStakes, viewerPlayerId, isAdmin),
-    quiz: quizSnapshot(gameRows[0].quiz_state, gameRows[0].quiz_revision, Number(gameRows[0].server_time_ms),
-      isAdmin && game.activeSegment === "one-z-ten", viewerPlayerId, quizBet?.target && quizBet.result
-        ? { target: quizBet.target, result: quizBet.result, payout: quizBet.payout ?? "0" } : null,
-      quizBet?.count ?? 0, quizBankError),
+    quiz: !quizState || quizState.mode === "teams"
+      ? teamQuizSnapshot(quizState, quizRevision, Number(quizServerTime), isQuizAdmin, viewerPlayerId,
+        quizViewerBet(quizBet?.target_team_id, quizBet), quizBet?.count ?? 0, quizBankError)
+      : quizSnapshot(quizState, quizRevision, Number(quizServerTime), isQuizAdmin, viewerPlayerId,
+        quizViewerBet(quizBet?.target, quizBet), quizBet?.count ?? 0, quizBankError),
     finale: getFinaleSnapshot(gameRows[0].finale_state, gameRows[0].finale_revision, teamScores, isAdmin),
   };
 }
@@ -2718,13 +2740,18 @@ function quizRoster(sql: ReturnType<typeof database>) {
   `;
 }
 
+function quizViewerBet<Target>(target: Target | null | undefined, row: QuizViewerBet | undefined): QuizBet<Target> | null {
+  return target != null && row?.result ? { target, result: row.result, payout: row.payout ?? "0" } : null;
+}
+
 const quizStale = "Stan 1 z 10 się zmienił. Odświeżono planszę. Spróbuj ponownie.";
 
 export async function applyQuizAction({ revision, command }: QuizAction, viewerPlayerId?: number) {
   await ensureDatabase();
   const sql = database();
   if (command.action === "bet" && viewerPlayerId !== undefined) {
-    await placeQuizBet(viewerPlayerId, command.runId, command.target);
+    await placeQuizBet(viewerPlayerId, command.runId, "teamId" in command
+      ? { teamId: command.teamId } : { playerId: command.target });
     return true;
   }
   if (command.action === "buzz") return viewerPlayerId !== undefined && acceptQuizBuzz(sql, viewerPlayerId, command.windowId);
@@ -2734,10 +2761,12 @@ export async function applyQuizAction({ revision, command }: QuizAction, viewerP
     FROM game_state WHERE id = 1 AND status = 'started' AND active_segment = 'one-z-ten'
   ` as (QuizRow & { now: string; roster: StoredQuiz["roster"] | null })[];
   if (!current || current.quiz_revision !== revision) throw new QuizConflict(quizStale);
-  let next: StoredQuiz;
+  let next: StoredQuiz | StoredTeamQuiz;
   if (command.action === "configure") {
     if (current.quiz_state) throw new QuizConflict("Skład i kolejność pytań zostały już zapisane.");
-    next = await makeQuiz(command.playerIds, current.roster ?? []);
+    next = await makeTeamQuiz(command.teamIds, current.roster ?? []);
+  } else if (current.quiz_state?.mode === "teams") {
+    next = await changeTeamQuiz(current.quiz_state, command, Number(current.now));
   } else {
     next = await changeQuiz(current.quiz_state, command, Number(current.now));
   }
@@ -2745,6 +2774,8 @@ export async function applyQuizAction({ revision, command }: QuizAction, viewerP
     await settleQuiz(sql, revision, next, command.action === "void");
     return true;
   }
+  const teamPlay = next.mode === "teams" ? next.play : null;
+  const individualPlay = next.mode !== "teams" ? next.play : null;
   const [saved] = await runWithGameLock(sql, sql`
     WITH changed AS (
       UPDATE game_state SET quiz_state = ${JSON.stringify(next)}::JSONB, quiz_revision = gen_random_uuid()
@@ -2756,8 +2787,9 @@ export async function applyQuizAction({ revision, command }: QuizAction, viewerP
     INSERT INTO admin_actions (action, details)
     SELECT 'quiz_action', jsonb_build_object('command', ${command.action}::TEXT, 'runId', ${next.runId}::TEXT,
       'questionId', ${next.play.turn?.question.id ?? null}::BIGINT,
-      'winner', ${next.play.winner}::BIGINT, 'verdict', ${command.action === "judge" ? command.verdict : null}::TEXT,
-      'respondent', ${next.play.turn?.respondent ?? next.play.nextRespondent}::BIGINT)
+      'winner', ${individualPlay?.winner ?? null}::BIGINT, 'verdict', ${command.action === "judge" ? command.verdict : null}::TEXT,
+      'respondent', ${individualPlay?.turn?.respondent ?? individualPlay?.nextRespondent ?? null}::BIGINT,
+      'respondingTeamId', ${teamPlay?.respondingTeamId ?? null}::TEXT, 'winnerTeamId', ${teamPlay?.winnerTeamId ?? null}::TEXT)
     FROM changed RETURNING id
   `, command.action === "configure");
   if (!saved) throw new QuizConflict(quizStale);
@@ -2789,17 +2821,29 @@ async function acceptQuizBuzz(sql: ReturnType<typeof database>, playerId: number
   return Boolean(accepted);
 }
 
-async function placeQuizBet(bettorId: number, runId: string, target: number) {
+async function placeQuizBet(bettorId: number, runId: string, target: { playerId: number } | { teamId: TeamId }) {
   const sql = database();
+  const eligible = "teamId" in target ? sql`
+    game.quiz_state->>'mode' = 'teams'
+    AND game.quiz_state->'play'->'teams' @> jsonb_build_array(jsonb_build_object('id', ${target.teamId}::TEXT))
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(game.quiz_state->'roster') AS entry
+      WHERE entry->>'id' = ${String(bettorId)}
+        AND NOT (game.quiz_state->'play'->'teams' @> jsonb_build_array(jsonb_build_object('id', entry->>'teamId')))
+    )
+  ` : sql`
+    game.quiz_state->>'mode' IS NULL
+    AND game.quiz_state->'roster' @> jsonb_build_array(jsonb_build_object('id', ${bettorId}::BIGINT))
+    AND NOT (game.quiz_state->'play'->'contestants' @> jsonb_build_array(jsonb_build_object('id', ${bettorId}::BIGINT)))
+    AND game.quiz_state->'play'->'contestants' @> jsonb_build_array(jsonb_build_object('id', ${target.playerId}::BIGINT))
+  `;
   const [placed] = await runWithGameLock(sql, sql`
     WITH candidate AS (
       SELECT game.id
       FROM game_state game
       WHERE game.id = 1 AND game.status = 'started' AND game.active_segment = 'one-z-ten'
         AND game.quiz_state->>'runId' = ${runId} AND game.quiz_state->'play'->>'stage' = 'betting'
-        AND game.quiz_state->'roster' @> jsonb_build_array(jsonb_build_object('id', ${bettorId}::BIGINT))
-        AND NOT (game.quiz_state->'play'->'contestants' @> jsonb_build_array(jsonb_build_object('id', ${bettorId}::BIGINT)))
-        AND game.quiz_state->'play'->'contestants' @> jsonb_build_array(jsonb_build_object('id', ${target}::BIGINT))
+        AND (${eligible})
         AND NOT EXISTS (SELECT 1 FROM quiz_bets WHERE run_id = ${runId}::UUID AND bettor_id = ${bettorId})
     ), debit AS (
       UPDATE players SET tokens = tokens - ${STANDARD_DUEL_BET_STAKE}::NUMERIC
@@ -2807,23 +2851,30 @@ async function placeQuizBet(bettorId: number, runId: string, target: number) {
         AND EXISTS (SELECT 1 FROM candidate)
       RETURNING id
     )
-    INSERT INTO quiz_bets (run_id, bettor_id, target_id, stake)
-    SELECT ${runId}::UUID, id, ${target}, ${STANDARD_DUEL_BET_STAKE}::NUMERIC FROM debit RETURNING bettor_id
+    INSERT INTO quiz_bets (run_id, bettor_id, target_id, target_team_id, stake)
+    SELECT ${runId}::UUID, id, ${"playerId" in target ? target.playerId : null}, ${"teamId" in target ? target.teamId : null},
+      ${STANDARD_DUEL_BET_STAKE}::NUMERIC FROM debit RETURNING bettor_id
   `);
   if (!placed) throw new QuizConflict("Nie można przyjąć zakładu. Sprawdź uprawnienia, saldo i czy zakłady są nadal otwarte.");
 }
 
-async function settleQuiz(sql: ReturnType<typeof database>, revision: string, next: StoredQuiz, refund: boolean) {
-  const winner = next.play.contestants.find(({ id }) => id === next.play.winner);
-  const payers = next.play.contestants.filter(({ id }) => id !== winner?.id).map(({ id }) => id);
-  const recipients = next.roster.filter(({ teamId }) => teamId === winner?.teamId).map(({ id }) => id);
+async function settleQuiz(sql: ReturnType<typeof database>, revision: string, next: StoredQuiz | StoredTeamQuiz, refund: boolean) {
+  const individual = next.mode !== "teams" ? next.play : null;
+  const winner = individual?.contestants.find(({ id }) => id === individual.winner);
+  const winnerTeamId = next.mode === "teams" ? next.play.winnerTeamId : winner?.teamId;
+  const loserTeamId = next.mode === "teams" ? next.play.teams.find(({ id }) => id !== winnerTeamId)?.id : null;
+  const payers = (individual
+    ? individual.contestants.filter(({ id }) => id !== winner?.id)
+    : next.roster.filter(({ teamId }) => teamId === loserTeamId)).map(({ id }) => id);
+  const recipients = next.roster.filter(({ teamId }) => teamId === winnerTeamId).map(({ id }) => id);
+  const correctBet = next.mode === "teams" ? sql`target_team_id = ${winnerTeamId ?? null}::TEXT` : sql`target_id = ${winner?.id ?? null}::BIGINT`;
   const [{ status, insufficient }] = await runWithGameLock(sql, sql`
     WITH candidate AS (
       SELECT id FROM game_state
       WHERE id = 1 AND status = 'started' AND active_segment = 'one-z-ten' AND quiz_revision = ${revision}::UUID
         AND quiz_state->>'runId' = ${next.runId} AND quiz_state->'play'->>'stage' = ${refund ? "qualification-blocked" : "confirmed"}
     ), bets AS (
-      SELECT bettor_id, stake, target_id = ${winner?.id ?? null}::BIGINT AS correct FROM quiz_bets
+      SELECT bettor_id, stake, ${correctBet} AS correct FROM quiz_bets
       WHERE run_id = ${next.runId}::UUID AND result = 'pending' AND EXISTS (SELECT 1 FROM candidate)
     ), totals AS (
       SELECT COALESCE(SUM(stake), 0) AS escrow,
@@ -2871,7 +2922,7 @@ async function settleQuiz(sql: ReturnType<typeof database>, revision: string, ne
     ), audited AS (
       INSERT INTO admin_actions (action, details)
       SELECT 'quiz_settlement', jsonb_build_object('runId', ${next.runId}::TEXT, 'winner', ${winner?.id ?? null}::BIGINT,
-        'refunded', ${refund}::BOOLEAN, 'totalStakes', (SELECT escrow FROM totals)) FROM changed
+        'winnerTeamId', ${winnerTeamId ?? null}::TEXT, 'refunded', ${refund}::BOOLEAN, 'totalStakes', (SELECT escrow FROM totals)) FROM changed
     )
     SELECT status, (SELECT string_agg(p.nickname, ', ' ORDER BY p.id)
       FROM players p JOIN allocated a ON p.id = a.player_id WHERE p.tokens + a.delta < 0) AS insufficient FROM outcome

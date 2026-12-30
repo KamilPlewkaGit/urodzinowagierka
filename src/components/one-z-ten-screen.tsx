@@ -6,12 +6,12 @@ import { useSegmentCommand } from "@/components/segment-command";
 import { formatChips } from "@/lib/chips";
 import { getTeam } from "@/lib/constants";
 import type { GameSnapshot, Session } from "@/lib/types";
-import { QUIZ_CONTESTANTS, QUIZ_FINAL_LIMIT, QUIZ_LIVES, QUIZ_TITLE, type QuizSnapshot, type QuizStage, type QuizVerdict } from "@/lib/one-z-ten-types";
+import { QUIZ_CONTESTANTS, QUIZ_FINAL_LIMIT, QUIZ_LIVES, QUIZ_TITLE, type IndividualQuizSnapshot, type QuizBet, type QuizSnapshot, type QuizStage, type QuizVerdict } from "@/lib/one-z-ten-types";
 import type { QuizCommand } from "@/lib/one-z-ten-validation";
 import styles from "@/components/one-z-ten.module.css";
 
 export const quizStageLabel: Record<QuizStage, string> = {
-  setup: "Wybór zawodników", ready: "Skład zatwierdzony", betting: "Zakłady otwarte", closed: "Zakłady zamknięte",
+  setup: "Wybór drużyn", ready: "Skład zatwierdzony", betting: "Zakłady otwarte", closed: "Zakłady zamknięte", live: "Pojedynek trwa",
   first: "Etap I · kwalifikacje", second: "Etap II · wskazania", third: "Etap III · finał",
   "qualification-blocked": "Kwalifikacje zakończone", result: "Potwierdzenie wyniku", confirmed: "Zwycięzca potwierdzony",
   settled: "Rozliczono zakłady", void: "Gra zakończona bez wyniku",
@@ -38,6 +38,47 @@ export function QuizClock({ timer, serverTime }: Pick<QuizSnapshot, "timer" | "s
 }
 
 export function QuizBoard({ quiz, viewerId, tv = false }: { quiz: QuizSnapshot; viewerId?: number; tv?: boolean }) {
+  if (quiz.mode === "teams") {
+    const winner = quiz.winnerTeamId && getTeam(quiz.winnerTeamId);
+    const respondent = quiz.respondingTeamId && getTeam(quiz.respondingTeamId);
+    return <section className={styles.board} data-tv={tv} aria-label={QUIZ_TITLE}>
+      <header className={styles.header}>
+        <div><p className={styles.stage}>{quizStageLabel[quiz.stage]}</p><h1>{QUIZ_TITLE}</h1></div>
+      </header>
+      {quiz.teams.length > 0 && <ul className={`${styles.podiums} ${styles.teamPodiums}`} aria-label="Drużyny w pojedynku">
+        {quiz.teams.map(({ id, lives }) => {
+          const team = getTeam(id);
+          return <li key={id} data-active={id === quiz.respondingTeamId} data-out={lives === 0}
+            style={{ "--podium-team": team.color } as CSSProperties}>
+            <strong>{team.name}</strong>
+            <span className={styles.team}>{lives} z {QUIZ_LIVES} żyć</span>
+            <div className={styles.lights} aria-hidden="true">
+              {Array.from({ length: QUIZ_LIVES }, (_, life) => <i key={life} data-lit={life < lives} />)}
+            </div>
+          </li>;
+        })}
+      </ul>}
+      <div className={styles.question} aria-live="polite">
+        {winner ? <>
+          <p>Wygrywa</p><h2>{winner.name}</h2><p>+1 punkt w klasyfikacji ogólnej</p>
+        </> : quiz.stage === "result" ? <h2>Czekamy na zatwierdzenie zwycięzcy</h2> :
+          quiz.question ? <>
+            <p>{quiz.question.category}</p><h2>{quiz.question.question}</h2>
+            {quiz.question.revealedAnswer && <p className={styles.reveal}>{quiz.question.revealedAnswer}</p>}
+          </> : <h2>{quiz.stage === "setup" ? "Czekamy na wybór drużyn" :
+            quiz.step === "question" ? "Czekamy na pytanie" : "Czekamy na rozpoczęcie gry"}</h2>}
+        {respondent && <div className={styles.activity}>
+          <strong>Odpowiada drużyna {respondent.name}</strong>
+          {quiz.verdict && <span>{verdictLabels[quiz.verdict]}</span>}
+        </div>}
+      </div>
+      <QuizClock timer={quiz.timer} serverTime={quiz.serverTime} />
+    </section>;
+  }
+  return <IndividualQuizBoard quiz={quiz} viewerId={viewerId} tv={tv} />;
+}
+
+function IndividualQuizBoard({ quiz, viewerId, tv }: { quiz: IndividualQuizSnapshot; viewerId?: number; tv: boolean }) {
   const player = (id: number | null) => quiz.contestants.find((contestant) => contestant.id === id);
   const winner = player(quiz.winner);
   const respondent = player(quiz.respondent);
@@ -104,32 +145,48 @@ export function OneZTenScreen({ snapshot, refresh, viewerRole, viewerPlayerId }:
   const quiz = snapshot.quiz;
   const { send: submit, pending, error } = useSegmentCommand<QuizCommand>("/api/segment/one-z-ten", quiz.revision, refresh);
   const [target, setTarget] = useState("");
-  const bet = quiz.bet;
-  const contestant = quiz.contestants.find(({ id }) => id === viewerPlayerId);
+  const viewer = snapshot.players.find(({ id }) => id === viewerPlayerId);
+  const participating = quiz.mode === "teams" ? quiz.teams.some(({ id }) => id === viewer?.teamId) :
+    quiz.contestants.some(({ id }) => id === viewerPlayerId);
+  const options = quiz.mode === "teams" ? quiz.teams.map(({ id }) => ({ id, label: getTeam(id).name })) :
+    quiz.contestants.map((player, index) => ({ id: player.id, label: `${index + 1}. ${player.nickname} · ${getTeam(player.teamId).name}` }));
+  const betName = quiz.mode === "teams" ? quiz.bet && getTeam(quiz.bet.target).name :
+    quiz.contestants.find(({ id }) => id === quiz.bet?.target)?.nickname;
   return <>
     <QuizBoard quiz={quiz} viewerId={viewerPlayerId} tv={viewerRole === "observer"} />
     {viewerRole === "player" && <div className={styles.playerActions}>
-      {quiz.mayBuzz && quiz.buzzerWindowId && <button className={`gold-button ${styles.buzz}`} disabled={pending}
+      {quiz.mode === "individual" && quiz.mayBuzz && quiz.buzzerWindowId && <button className={`gold-button ${styles.buzz}`} disabled={pending}
         type="button" onClick={() => { if (quiz.buzzerWindowId) void submit({ action: "buzz", windowId: quiz.buzzerWindowId }); }}>ZGŁASZAM SIĘ</button>}
       {quiz.mayBet && quiz.runId && <form onSubmit={(event) => {
         event.preventDefault();
-        if (target && quiz.runId) void submit({ action: "bet", runId: quiz.runId, target: Number(target) });
+        if (!quiz.runId) return;
+        if (quiz.mode === "teams") {
+          const selection = quiz.teams.find(({ id }) => id === target);
+          if (selection) void submit({ action: "bet", runId: quiz.runId, teamId: selection.id });
+        } else if (target) {
+          void submit({ action: "bet", runId: quiz.runId, target: Number(target) });
+        }
       }}>
         <label className="field-label">Wytypowany zwycięzca
           <select className="text-input" value={target} onChange={(event) => setTarget(event.target.value)} required>
-            <option value="">Wybierz zawodnika</option>
-            {quiz.contestants.map((player, index) => <option key={player.id} value={player.id}>{index + 1}. {player.nickname} · {getTeam(player.teamId).name}</option>)}
+            <option value="">{quiz.mode === "teams" ? "Wybierz drużynę" : "Wybierz zawodnika"}</option>
+            {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
         <p>Stawka to 4 żetony. Trafiony typ daje 8 żetonów wypłaty, w tym 4 żetony zysku.</p>
         <button className="gold-button" type="submit" disabled={!target || pending}>Postaw zakład za 4 żetony</button>
       </form>}
-      {quiz.stage === "betting" && contestant && <p>Jesteś zawodnikiem. Zakłady są dostępne dla pozostałych uprawnionych graczy.</p>}
-      {bet && <p>Twój zakład na <strong>{quiz.contestants.find(({ id }) => id === bet.target)?.nickname}</strong> · {
-        bet.result === "pending" ? "Przyjęty" : bet.result === "won" ? `Wygrana · ${formatChips(bet.payout)} żetonów` :
-          bet.result === "refunded" ? `Zwrot · ${formatChips(bet.payout)} żetonów` : "Przegrany"
-      }</p>}
+      {quiz.stage === "betting" && participating && <p>{quiz.mode === "teams"
+        ? "Twoja drużyna gra w pojedynku. Obstawiać mogą gracze spoza pojedynku."
+        : "Jesteś zawodnikiem. Zakłady są dostępne dla pozostałych uprawnionych graczy."}</p>}
+      {quiz.bet && <p>Twój zakład na <strong>{betName}</strong> · {quizBetResult(quiz.bet)}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>}
   </>;
+}
+
+function quizBetResult(bet: QuizBet<number | string>) {
+  if (bet.result === "won") return `Wygrana · ${formatChips(bet.payout)} żetonów`;
+  if (bet.result === "refunded") return `Zwrot · ${formatChips(bet.payout)} żetonów`;
+  return bet.result === "pending" ? "Przyjęty" : "Przegrany";
 }

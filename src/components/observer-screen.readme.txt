@@ -2,4 +2,4 @@ Polska plansza /obserwator utrzymuje jedno odpytywanie stanu i zmienia aktywny s
 
 Najdzielniejszy zawodnik i Szczęśliwa szóstka mają osobne nagłówki. W Szczęśliwej szóstce plansza ogłasza trafiony numer.
 
-Obserwator 1 z 10 ogląda dziesięć stanowisk, aktywnego zawodnika, finał i zwycięzcę. Klasyfikacja wyróżnia jego drużynę. W The Floor odczyt grafik jest ograniczony do wybranej kategorii.
+Obserwator 1 z 10 widzi dwie drużyny, ich życia, bieżącą turę i wygraną drużynę wyróżnioną w klasyfikacji. Zapis gry indywidualnej nadal pokazuje jej stanowiska i wyróżnia drużynę zwycięskiego zawodnika. W The Floor widownia pobiera grafiki wybranej kategorii.

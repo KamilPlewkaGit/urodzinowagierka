@@ -51,8 +51,11 @@ function confirmedWinner(snapshot: GameSnapshot) {
       if (alkoholicy.stage === "charades-results" && alkoholicy.charadesLeaders.length === 1) return alkoholicy.charadesLeaders[0];
       if (["duel-result", "results", "completed"].includes(alkoholicy.stage)) return alkoholicy.duelHistory[alkoholicy.duelIndex]?.winner;
       return null;
-    case "one-z-ten":
-      return snapshot.quiz.contestants.find(({ id }) => id === snapshot.quiz.winner)?.teamId;
+    case "one-z-ten": {
+      const { quiz } = snapshot;
+      return quiz.mode === "teams" ? quiz.winnerTeamId :
+        quiz.contestants.find(({ id }) => id === quiz.winner)?.teamId;
+    }
     case "finale":
       return finale.overallWinner ?? finale.question?.winner;
     default:

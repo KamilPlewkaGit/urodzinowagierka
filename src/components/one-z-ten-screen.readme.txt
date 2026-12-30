@@ -1,1 +1,1 @@
-Wspólna polska plansza quizu dla gry, podglądu prowadzącego i widowni. Wyświetla dziesięć stanowisk z pięcioma lampkami, etapy, pytanie, odpowiadającego, wynik przycisku, punkty i zwycięzcę. Gracz wysyła uprawniony zakład lub zgłoszenie. Widownia wyświetla wyłącznie opublikowane odpowiedzi.
+Wspólna plansza gracza, prowadzącego i widowni pokazuje dwie drużyny, pięć lampek na drużynę, aktualną turę, pytanie, ujawnioną odpowiedź i zwycięzcę. Uprawniony gracz spoza pary typuje zwycięską drużynę. Zapisany tryb indywidualny pokazuje stanowiska, przyciski i punktację finału.

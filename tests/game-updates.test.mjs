@@ -228,8 +228,12 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 180_000 }, as
       await page.getByRole("group", { name: "Wybierz pierwszą drużynę" }).getByRole("button", { name: /Asy z Rękawa/ }).click();
       await page.getByRole("group", { name: "Wybierz drugą drużynę" }).getByRole("button", { name: /Królowie Blefu/ }).click();
       assert.ok(await confirm.isDisabled());
+      const variants = page.getByRole("group", { name: "Wariant The Floor na ten pojedynek" });
+      const catalog = (await status()).theFloor.categories;
+      assert.equal(await variants.getByRole("button").count(), catalog.length);
+      for (const { name } of catalog) assert.ok(await variants.getByText(name, { exact: true }).isVisible(), name);
       await page.getByLabel("Szukaj kategorii").fill("znajome");
-      assert.equal(await page.getByRole("group", { name: "Konkurencja na ten pojedynek" }).getByRole("button").count(), 1);
+      assert.equal(await variants.getByRole("button").count(), 1);
       await page.getByRole("button", { name: /Znajome twarze/ }).click();
       const saved = page.waitForResponse((response) => response.url().endsWith("/api/segment/floor/configure"));
       await confirm.click();
@@ -869,7 +873,7 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 180_000 }, as
     assert.deepEqual((await status()).players, after.players);
   });
 
-  await t.test("1 z 10 – bank, dziesięć stanowisk, pięć szans, nominacje, przyciski i rozliczenie", async () => {
+  await t.test("1 z 10 – bank i zgodność zapisanej gry indywidualnej", async () => {
     await setSegment("one-z-ten");
     const path = "public/1z10/1_z_10_pytania_104.json";
     const source = await readFile(path);
@@ -907,10 +911,23 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 180_000 }, as
       return act("buzz", { windowId: options.windowId ?? current.buzzerWindowId }, { cookie, revision: options.revision });
     };
     const submitted = seats.map(({ id }) => id);
-    await act("configure", { playerIds: [...submitted.slice(0, 9), a.id] }, { expected: 400 });
-    await act("configure", { playerIds: submitted.slice(0, 9) }, { expected: 400 });
-    await act("configure", { playerIds: submitted }, { cookie: observer, expected: 403 });
-    await act("configure", { playerIds: submitted });
+    await act("configure", { playerIds: submitted }, { expected: 400 });
+    // Load the format written by the previous version so existing games can run to completion.
+    const member = ({ id, nickname, teamId }) => ({ id, nickname, teamId });
+    await fixtureQuery("UPDATE game_state SET quiz_state = $1::JSONB WHERE id = 1", [JSON.stringify({
+      runId: randomUUID(), sourceVersion: bank.version, queue: [...ids].reverse(), used: [], extra: [],
+      roster: before.players.map(member).sort((left, right) => left.id - right.id),
+      settings: { answer: 3, nominate: 3, buzz: 3 },
+      play: {
+        stage: "ready", step: null,
+        contestants: seats.map((seat) => ({
+          ...member(seat), lives: 5, correctFirst: 0, eliminated: false, finalist: false, buzzerCorrect: 0, points: 0,
+        })),
+        firstCount: 0, finalCount: 0, firstNomination: true, controller: null, controlHistory: [],
+        nextRespondent: null, nextMode: "first", turn: null, timer: null, survivalWinner: null, winnerOptions: [], winner: null,
+      },
+      undo: null,
+    })]);
     assert.deepEqual((await state()).contestants.map(({ id, lives }) => [id, lives]), submitted.map((id) => [id, 5]));
     const [{ queue }] = await fixtureQuery("SELECT quiz_state->'queue' AS queue FROM game_state WHERE id = 1");
     assert.deepEqual([...queue].sort((a, b) => a - b), [...ids].sort((a, b) => a - b));
@@ -1172,6 +1189,157 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 180_000 }, as
     await setSegment("one-z-ten");
     assert.equal((await state(observer)).winner, a.id);
     assert.ok((await (await request("/obserwator", { cookie: observer })).text()).includes(a.nickname));
+  });
+
+  await t.test("1 z 10 – dwie drużyny, wspólne życia, tury i rozliczenie", async () => {
+    await post("/api/admin/game/reset", admin);
+    await post("/api/game/start", admin);
+    await setSegment("one-z-ten");
+    const act = (action, data = {}, options) => command("one-z-ten", "quiz", action, data, options);
+    const state = async (cookie) => (await status(cookie)).quiz;
+    const before = await status();
+    assert.equal(before.quiz.mode, "teams");
+    assert.equal(before.quiz.stage, "setup");
+    await act("configure", { teamIds: ["ruby", "ruby"] }, { expected: 400 });
+    await act("configure", { teamIds: ["ruby", "royal", "onyx"] }, { expected: 400 });
+    await act("configure", { teamIds: ["unknown", "royal"] }, { expected: 400 });
+    await act("configure", { teamIds: ["ruby", "royal"] }, { cookie: playerCookie, expected: 403 });
+    await act("configure", { teamIds: ["ruby", "royal"] }, { cookie: observer, expected: 403 });
+    if (browser) {
+      const page = await browserPage(admin, { width: 1280, height: 900 }, "/admin");
+      const submit = page.getByRole("button", { name: "Zatwierdź drużyny" });
+      assert.ok(await submit.isDisabled());
+      await page.getByLabel("Drużyna rozpoczynająca").selectOption("ruby");
+      assert.ok(await page.getByLabel("Druga drużyna").locator('option[value="ruby"]').isDisabled());
+      await page.getByLabel("Druga drużyna").selectOption("royal");
+      page.once("dialog", (dialog) => dialog.accept());
+      const saved = page.waitForResponse((response) => response.url().endsWith("/api/segment/one-z-ten"));
+      await submit.click();
+      assert.equal((await saved).status(), 200);
+      const duel = page.getByRole("list", { name: "Drużyny w pojedynku" });
+      await duel.getByText("Królowie Blefu", { exact: true }).waitFor();
+      assert.equal(await duel.getByText("5 z 5 żyć", { exact: true }).count(), 2);
+      await page.context().close();
+    } else {
+      await act("configure", { teamIds: ["ruby", "royal"] });
+    }
+    const ready = await state();
+    assert.deepEqual(ready.teams, [{ id: "ruby", lives: 5 }, { id: "royal", lives: 5 }]);
+    const [{ queue }] = await fixtureQuery("SELECT quiz_state->'queue' AS queue FROM game_state WHERE id = 1");
+    assert.equal(queue.length, 104);
+    assert.equal(new Set(queue).size, queue.length);
+    const { runId } = ready;
+    await act("configure", { teamIds: ["royal", "ruby"] }, { expected: 409 });
+    await act("show", {}, { expected: 409 });
+    await act("open-betting");
+    const correctBet = roster.emerald[0];
+    const wrongBet = roster.onyx[0];
+    assert.equal((await state(roster.ruby[1].cookie)).mayBet, false);
+    assert.equal((await state(correctBet.cookie)).mayBet, true);
+    assert.equal((await state(observer)).mayBet, false);
+    await act("bet", { runId, teamId: "ruby" }, { cookie: roster.ruby[1].cookie, expected: 409 });
+    await act("bet", { runId, teamId: "onyx" }, { cookie: correctBet.cookie, expected: 409 });
+    await act("bet", { runId, target: roster.ruby[0].id }, { cookie: correctBet.cookie, expected: 409 });
+    await act("bet", { runId, teamId: "ruby" }, { cookie: correctBet.cookie });
+    await act("bet", { runId, teamId: "ruby" }, { cookie: correctBet.cookie, expected: 409 });
+    await act("bet", { runId, teamId: "royal" }, { cookie: wrongBet.cookie });
+    assert.equal((await state(observer)).bet, null);
+    assert.equal((await state(correctBet.cookie)).bet.target, "ruby");
+    assert.equal(total(await status()) + 80000n, total(before));
+    await act("start");
+    await act("bet", { runId, teamId: "ruby" }, { cookie: roster.emerald[1].cookie, expected: 409 });
+    await act("answer-time", { response: 8 });
+
+    for (let index = 0; index < 10; index++) {
+      await act("show");
+      const question = await state();
+      assert.equal(question.question.id, queue[index]);
+      assert.equal(question.respondingTeamId, index % 2 === 0 ? "ruby" : "royal");
+      if (index === 0) {
+        if (browser) {
+          const page = await browserPage(observer, { width: 390, height: 844 }, "/obserwator");
+          const board = page.getByRole("region", { name: "1 z 10 – podsumowanie 2026 roku" });
+          await board.getByText("Odpowiada drużyna Królowie Blefu", { exact: true }).waitFor();
+          await board.getByRole("heading", { name: question.question.question, exact: true }).waitFor();
+          const [first, second] = await board.getByRole("listitem").all();
+          const boxes = await Promise.all([first.boundingBox(), second.boundingBox()]);
+          assert.equal(boxes[0].y, boxes[1].y, "Obie drużyny są widoczne obok siebie na telefonie");
+          assert.ok(boxes[1].x + boxes[1].width <= 390);
+          await page.context().close();
+        }
+        await act("start-timer");
+        const timed = await state(correctBet.cookie);
+        assert.equal(timed.timer.kind, "answer");
+        assert.ok(timed.timer.endsAt > timed.serverTime);
+        for (const cookie of [playerCookie, observer]) {
+          const visible = await state(cookie);
+          assert.deepEqual(visible.question, question.question);
+          assert.equal(visible.question.revealedAnswer, undefined);
+          assert.equal(visible.admin, undefined);
+          assert.equal(visible.queue, undefined);
+        }
+        await act("reveal", {}, { expected: 409 });
+        await act("judge", { verdict: "wrong" });
+        assert.equal((await state()).teams[0].lives, 4);
+        await act("reveal");
+        assert.equal((await state(observer)).question.revealedAnswer, question.admin.answer);
+        await act("undo");
+        const undone = await state(observer);
+        assert.equal(undone.teams[0].lives, 5);
+        assert.equal(undone.step, "answer");
+        assert.equal(undone.question.revealedAnswer, question.admin.answer);
+      }
+      const verdict = index % 2 === 0 ? "correct" : index === 1 ? "timeout" : "wrong";
+      await act("judge", { verdict });
+      await act("judge", { verdict }, { expected: 409 });
+      const judged = await state();
+      assert.equal(judged.timer, null);
+      assert.deepEqual(judged.teams.map(({ lives }) => lives), [5, 5 - Math.ceil(index / 2)]);
+      await act("advance");
+    }
+
+    assert.equal((await state()).stage, "result");
+    await act("confirm", { teamId: "royal" }, { expected: 409 });
+    await act("confirm", { teamId: "ruby" });
+    assertPointChanges(before, await status(), { ruby: 1 });
+    await setSegment("the-floor");
+    await act("settle", {}, { expected: 409 });
+    await setSegment("one-z-ten");
+    const confirmed = await state(observer);
+    assert.equal(confirmed.winnerTeamId, "ruby");
+    const tv = (await (await request("/obserwator", { cookie: observer })).text()).replaceAll("<!-- -->", "");
+    assert.match(tv, /Drużyny w pojedynku/);
+    assert.match(tv, /0 z 5 żyć/);
+    assert.match(tv, /Wygrywa<\/p><h2>Królowie Blefu/);
+    const payer = before.players.find(({ teamId }) => teamId === "royal");
+    const setPayerBalance = (tokens) => post("/api/admin/players/chips", admin, { playerId: payer.id, tokens });
+    await setPayerBalance("0");
+    const unfunded = await status();
+    await act("settle", {}, { expected: 409 });
+    assert.deepEqual((await status()).players, unfunded.players);
+    assert.equal((await state()).stage, "confirmed");
+    await setPayerBalance(payer.tokens);
+    const settleRevision = (await state()).revision;
+    const settlements = await Promise.all([act("settle", {}, { expected: [200, 409], revision: settleRevision }),
+      act("settle", {}, { expected: [200, 409], revision: settleRevision })]);
+    assert.deepEqual(settlements.map(({ status }) => status).sort(), [200, 409]);
+    const settled = await status(correctBet.cookie);
+    assert.equal(settled.quiz.stage, "settled");
+    assert.equal(units(settled.quiz.bet.payout), 80000n);
+    assert.equal((await state(wrongBet.cookie)).bet.result, "lost");
+    assert.equal(balance(settled, correctBet) - balance(before, correctBet), 40000n);
+    assert.equal(balance(settled, wrongBet) - balance(before, wrongBet), -40000n);
+    for (const [team, sign] of [["royal", -1n], ["ruby", 1n]]) {
+      const members = before.players.filter(({ teamId }) => teamId === team).sort((left, right) => left.id - right.id);
+      const count = BigInt(members.length);
+      for (const [index, player] of members.entries()) {
+        const share = 40000n / count + (BigInt(index) < 40000n % count ? 1n : 0n);
+        assert.equal(balance(settled, player) - balance(before, player), sign * share, player.nickname);
+      }
+    }
+    assert.equal(total(settled), total(before));
+    assertPointChanges(before, settled, { ruby: 1 });
+    assert.equal((await state(observer)).stage, "settled");
   });
 
   await t.test("Pełny reset usuwa punkty i pozwala rozpocząć niezależną grę", async () => {
