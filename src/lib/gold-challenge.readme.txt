@@ -1,1 +1,2 @@
 Zwraca bezpieczne widoki dwóch złotych gier. Wykorzystuje składy i stawki z momentu wpłaty. W trakcie głosowania pokazuje prowadzącemu statusy, graczowi wyłącznie jego numer. Agregaty i poprawny numer są ograniczone według stanu oraz roli.
+Projekcje `getGoldSnapshot` i `getGoldNumberSnapshot` zwracają osobne stany i rewizje. Gracz widzi swoją nominację i swój głos. Zagregowane nominacje, stan głosowania i oczekujący numer wymagają roli prowadzącego.

@@ -3,3 +3,5 @@ Wąskie schematy poleceń. Melodia zapisuje dwa pola poprawności i uporządkowa
 Potwierdzenia wyników The Floor, POJEDYNKÓW i SPORT, w tym bonusów SPORT, wymagają dodatniego `eventId`. Korekta zwycięzcy głównego wyzwania lub pojedynku wymaga również UUID `correctionRevision`. Korekta Familiady przyjmuje indeks meczu 0 albo 1 i drużynę. W złotym segmencie korekta przyjmuje ID przedstawiciela lub poprawny numer z zakresu 1–6.
 
 Rejestracja rezerwuje pseudonimy admin i obserwator bez względu na wielkość liter. Logowanie obu kont używa schematu hasła.
+
+Nawigacja przyjmuje `gold-challenge` dla Najdzielniejszego zawodnika i `gold-six` dla Szczęśliwej szóstki. Wspólny schemat przyjmuje polecenia nominacji i głosowania z rewizją właściwej konkurencji. Każdy segment otwiera się przez nawigację.

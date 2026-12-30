@@ -5,20 +5,20 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { defaults, neon, type NeonQueryPromise } from "@neondatabase/serverless";
 
 import { compareChipBalances } from "@/lib/chips";
-import { CHARADES_BET_STAKE, LEGACY_DUEL_BET_STAKE, STANDARD_DUEL_BET_STAKE, STARTING_TOKENS, TEAM_IDS } from "@/lib/constants";
+import { CHARADES_BET_STAKE, GOLD_SIX_POINTS_PER_HIT, LEGACY_DUEL_BET_STAKE, STANDARD_DUEL_BET_STAKE, STARTING_TOKENS, TEAM_IDS } from "@/lib/constants";
 import { advanceAlkoholicy, alkoholicyAwardedPoints, AlkoholicyConflict, charadesLeaders, normalizeAlkoholicy } from "@/lib/alkoholicy";
-import { getGoldSnapshot, GOLD_CONTRIBUTION, GoldConflict, normalizeGoldProgress, type GoldStakeView } from "@/lib/gold-challenge";
+import { getGoldNumberSnapshot, getGoldSnapshot, GOLD_CONTRIBUTION, GoldConflict, initialGoldNumber, normalizeGoldProgress, type GoldStakeView } from "@/lib/gold-challenge";
 import { advanceFamiliada, FamiliadaConflict, getFamiliadaSnapshot, type FamiliadaBetSummary, type StoredFamiliada } from "@/lib/familiada";
 import { advanceFinale, FINALE_WINNER_CHIP_REWARD, FinaleConflict, getFinaleSnapshot, rankFinaleTeams, type StoredFinale } from "@/lib/finale";
 import type { AlkoholicyAction, FamiliadaAction, FinaleAction, GoldAction } from "@/lib/validation";
-import { THE_FLOOR_CATEGORY_IDS, THE_FLOOR_DUEL_SECONDS, THE_FLOOR_PASS_PENALTY_SECONDS, THE_FLOOR_PRESENCE_SECONDS } from "@/lib/floor";
+import { THE_FLOOR_DUEL_SECONDS, THE_FLOOR_PASS_PENALTY_SECONDS, THE_FLOOR_PRESENCE_SECONDS } from "@/lib/floor";
 import { getTheFloorCatalogStatus, getTheFloorContent, getTheFloorDeckKeys, getTheFloorItemCounts, getTheFloorPreloadManifest } from "@/lib/floor-content";
 import { SOLENIZANT_LAST_QUESTION_INDEX } from "@/lib/solenizant";
 import { SPORT_BONUS_ROUND_COUNT, SPORT_CHALLENGE_COUNT, SPORT_CHALLENGES } from "@/lib/sport";
 import { MELODIA_LOSER_CONTRIBUTION, MELODIA_SONG_COUNT } from "@/lib/melodia";
 import { POJEDYNKI_DUEL_COUNT } from "@/lib/pojedynki";
 import type { GameSnapshot, GameState, MelodiaSong, MelodiaSongStage, MelodiaStage, MelodiaState, MelodiaTeamScore, Player, PojedynkiDuel, PojedynkiDuelStage, PojedynkiStage, PojedynkiState, SegmentId, Session, SportBonusRound, SportBonusStage, SportChallenge, SportChallengeStage, SportPairing, SportPairSlot, SportPlayerNumber, SportStage, SportState, TeamId, TeamScore, TheFloorDuel, TheFloorDuelStage, TheFloorState, TheFloorStage } from "@/lib/types";
-import type { TheFloorPreloadStatus, AlkoholicyBetResult, AlkoholicyMarket, AlkoholicyProgress, GoldProgress, GoldRepresentative } from "@/lib/types";
+import type { TheFloorPreloadStatus, AlkoholicyBetResult, AlkoholicyMarket, AlkoholicyProgress, GoldNumberProgress, GoldProgress, GoldRepresentative } from "@/lib/types";
 
 // PostgreSQL BIGSERIAL/int8 columns are player-facing identifiers in the typed
 // snapshot. Neon otherwise returns int8 fields as text, which breaks the
@@ -125,6 +125,7 @@ type FamiliadaRow = { familiada_state: StoredFamiliada | null; familiada_revisio
 type FinaleRow = { finale_state: StoredFinale | null; finale_revision: string };
 type AlkoholicyRow = { alkoholicy_state: AlkoholicyProgress | null; alkoholicy_revision: string };
 type GoldRow = { gold_state: GoldProgress | null; gold_revision: string };
+type GoldNumberRow = { gold_six_state: GoldNumberProgress | null; gold_six_revision: string };
 type AlkoholicyBetSummary = { game_number: number; pending: number; won: number; lost: number; refunded: number; target: TeamId | null; result: AlkoholicyBetResult | null; payout: string | null };
 type GoldVoteSummary = { candidate_id: number; votes: number; viewer_vote: boolean };
 type SnapshotRows<Queries extends readonly PromiseLike<unknown>[]> = { [Index in keyof Queries]: Awaited<Queries[Index]> };
@@ -164,25 +165,25 @@ async function runWithGameLock(sql: ReturnType<typeof database>, query: NeonQuer
 function overallTeamScores(sql: ReturnType<typeof database>) {
   return sql`
     WITH victories AS (
-      SELECT winner_team_id AS team_id FROM the_floor_duels WHERE settled_at IS NOT NULL
+      SELECT winner_team_id AS team_id, 1 AS points FROM the_floor_duels WHERE settled_at IS NOT NULL
       UNION ALL
-      SELECT winner_team_id FROM pojedynki_duels WHERE settled_at IS NOT NULL
+      SELECT winner_team_id, 1 FROM pojedynki_duels WHERE settled_at IS NOT NULL
       UNION ALL
-      SELECT winner_team_id FROM sport_challenges WHERE settled_at IS NOT NULL
+      SELECT winner_team_id, 1 FROM sport_challenges WHERE settled_at IS NOT NULL
       UNION ALL
-      SELECT match->>'winner' FROM game_state game
+      SELECT match->>'winner', 1 FROM game_state game
       CROSS JOIN LATERAL jsonb_array_elements(game.familiada_state->'matches') match
       WHERE game.id = 1 AND match->>'settledAt' IS NOT NULL
       UNION ALL
-      SELECT COALESCE(gold_state->>'firstScoreTeam', gold_state->'winner'->>'teamId') FROM game_state
+      SELECT COALESCE(gold_state->>'firstScoreTeam', gold_state->'winner'->>'teamId'), 1 FROM game_state
       WHERE id = 1 AND gold_state->>'reward' IS NOT NULL
       UNION ALL
-      SELECT stake.team_id FROM game_state game
-      JOIN gold_stakes stake ON stake.round_id = (game.gold_state->>'sixRoundId')::UUID
-        AND stake.choice = COALESCE(game.gold_state->'sixResult'->>'scoreNumber', game.gold_state->'sixResult'->>'number')::SMALLINT
+      SELECT stake.team_id, COALESCE((game.gold_six_state->'sixResult'->>'pointsPerHit')::INTEGER, 1) FROM game_state game
+      JOIN gold_stakes stake ON stake.round_id = (game.gold_six_state->>'sixRoundId')::UUID
+        AND stake.choice = COALESCE(game.gold_six_state->'sixResult'->>'scoreNumber', game.gold_six_state->'sixResult'->>'number')::SMALLINT
       WHERE game.id = 1 AND stake.game_number = 2 AND stake.settled_at IS NOT NULL
     ), earned AS (
-      SELECT team_id, COUNT(*) AS points FROM victories GROUP BY team_id
+      SELECT team_id, SUM(points) AS points FROM victories GROUP BY team_id
     )
     SELECT score.team_id, score.points + COALESCE(earned.points, 0) AS points
     FROM solenizant_team_scores score LEFT JOIN earned USING (team_id)
@@ -611,9 +612,9 @@ async function collectGoldContributions(sql: ReturnType<typeof database>, revisi
 async function voteGoldNumber(sql: ReturnType<typeof database>, revision: string, voterId: number, choice: number) {
   const rows = await runWithGameLock(sql, sql`
     WITH candidate AS (
-      SELECT (gold_state->>'sixRoundId')::UUID AS round_id FROM game_state
-      WHERE id = 1 AND status = 'started' AND active_segment = 'gold-challenge'
-        AND gold_revision = ${revision}::UUID AND gold_state->>'stage' = 'six-voting'
+      SELECT (gold_six_state->>'sixRoundId')::UUID AS round_id FROM game_state
+      WHERE id = 1 AND status = 'started' AND active_segment = 'gold-six'
+        AND gold_six_revision = ${revision}::UUID AND gold_six_state->>'stage' = 'six-voting'
     ), debited AS (
       UPDATE players player SET tokens = player.tokens - ${GOLD_CONTRIBUTION}::NUMERIC
       FROM candidate WHERE player.id = ${voterId} AND player.active AND player.tokens >= ${GOLD_CONTRIBUTION}::NUMERIC
@@ -630,16 +631,24 @@ async function voteGoldNumber(sql: ReturnType<typeof database>, revision: string
   if (!rows.length) throw new GoldConflict("Głosowanie jest zamknięte, głos już zapisano lub masz mniej niż 10 żetonów.");
 }
 
-async function settleGoldEscrow(sql: ReturnType<typeof database>, revision: string, state: GoldProgress, winner?: GoldRepresentative) {
-  const numbers = !winner;
-  const number = state.sixPendingNumber ?? null;
-  const round = numbers ? state.sixRoundId : state.firstEscrowId;
+async function settleGoldEscrow(sql: ReturnType<typeof database>, revision: string, settlement:
+  { state: GoldProgress; winner: GoldRepresentative } | { state: GoldNumberProgress; number: number },
+) {
+  const { state } = settlement;
+  const numbers = "number" in settlement;
+  const number = numbers ? settlement.number : null;
+  const round = numbers ? settlement.state.sixRoundId : settlement.state.firstEscrowId;
   if (!round) throw new GoldConflict("Nie znaleziono zapisanej puli.");
-  const next = { ...state, stage: numbers ? "six-result" : "result", winner: winner ?? state.winner, sixPendingNumber: undefined };
+  const winner = numbers ? null : settlement.winner;
+  const next = numbers ? { ...state, stage: "six-result", sixPendingNumber: undefined } : { ...state, stage: "result", winner };
   const rows = await runWithGameLock(sql, sql`
     WITH candidate AS (
-      SELECT id FROM game_state WHERE id = 1 AND status = 'started' AND active_segment = 'gold-challenge'
-        AND gold_revision = ${revision}::UUID AND gold_state->>'stage' = ${state.stage}
+      SELECT id FROM game_state WHERE id = 1 AND status = 'started'
+        AND active_segment = ${numbers ? "gold-six" : "gold-challenge"}
+        AND CASE WHEN ${numbers}::BOOLEAN
+          THEN gold_six_revision = ${revision}::UUID AND gold_six_state->>'stage' = ${state.stage}
+          ELSE gold_revision = ${revision}::UUID AND gold_state->>'stage' = ${state.stage}
+        END
     ), ballots AS (
       SELECT stake.round_id, stake.player_id, stake.stake, player.nickname, player.tokens,
         CASE WHEN ${numbers}::BOOLEAN THEN stake.choice = ${number}::SMALLINT ELSE stake.team_id = ${winner?.teamId ?? null}::TEXT END AS correct
@@ -681,10 +690,11 @@ async function settleGoldEscrow(sql: ReturnType<typeof database>, revision: stri
     ), cleared AS (
       UPDATE gold_stakes stake SET payout = allocations.payout, settled_at = NOW()
       FROM allocations CROSS JOIN approved WHERE (stake.round_id, stake.player_id) = (allocations.round_id, allocations.player_id)
-    ), saved AS (
-      UPDATE game_state game SET gold_revision = gen_random_uuid(), gold_state = ${JSON.stringify(next)}::JSONB ||
+    ), outcome AS (
+      SELECT approved.id, ${JSON.stringify(next)}::JSONB ||
         CASE WHEN ${numbers}::BOOLEAN THEN jsonb_build_object('sixResult', jsonb_build_object(
-          'number', ${number}::SMALLINT, 'correct', shares.winners, 'incorrect', shares.voters - shares.winners,
+          'number', ${number}::SMALLINT, 'pointsPerHit', ${GOLD_SIX_POINTS_PER_HIT}::INTEGER,
+          'correct', shares.winners, 'incorrect', shares.voters - shares.winners,
           'pool', CASE WHEN shares.winners = 0 THEN '0' ELSE shares.prize::TEXT END, 'void', shares.winners = 0,
           'transfers', COALESCE((SELECT jsonb_agg(jsonb_build_object('playerId', player_id, 'nickname', nickname,
             'correct', correct, 'delta', (payout - stake)::TEXT) ORDER BY player_id) FROM allocations), '[]'::JSONB)
@@ -692,8 +702,15 @@ async function settleGoldEscrow(sql: ReturnType<typeof database>, revision: stri
           'pool', shares.prize::TEXT, 'contributors', shares.voters,
           'shares', (SELECT jsonb_agg(jsonb_build_object('playerId', player_id, 'nickname', nickname, 'amount', payout::TEXT) ORDER BY player_id)
             FROM allocations WHERE correct)
-        )) END
-      FROM approved CROSS JOIN shares WHERE game.id = approved.id RETURNING game.id
+        )) END AS progress
+      FROM approved CROSS JOIN shares
+    ), saved AS (
+      UPDATE game_state game SET
+        gold_state = CASE WHEN ${numbers}::BOOLEAN THEN gold_state ELSE outcome.progress END,
+        gold_revision = CASE WHEN ${numbers}::BOOLEAN THEN gold_revision ELSE gen_random_uuid() END,
+        gold_six_state = CASE WHEN ${numbers}::BOOLEAN THEN outcome.progress ELSE gold_six_state END,
+        gold_six_revision = CASE WHEN ${numbers}::BOOLEAN THEN gen_random_uuid() ELSE gold_six_revision END
+      FROM outcome WHERE game.id = outcome.id RETURNING game.id
     ), audit AS (
       INSERT INTO admin_actions (action, details)
       SELECT 'gold_escrow_settled', jsonb_build_object('roundId', ${round}::UUID, 'settlementId', ${revision}::UUID) FROM saved
@@ -705,6 +722,8 @@ async function settleGoldEscrow(sql: ReturnType<typeof database>, revision: stri
   }
 }
 
+const staleGold = "Stan złotego wyzwania się zmienił. Sprawdź obecny etap i ponów akcję.";
+
 export async function applyGoldAction({ revision, command }: GoldAction, voterId?: number) {
   await ensureDatabase();
   const sql = database();
@@ -712,7 +731,16 @@ export async function applyGoldAction({ revision, command }: GoldAction, voterId
     if (voterId === undefined) throw new GoldConflict("Tylko gracz może zagłosować.");
     return voteGoldNumber(sql, revision, voterId, command.number);
   }
-  const stale = "Stan złotego wyzwania się zmienił. Sprawdź obecny etap i ponów akcję.";
+  switch (command.action) {
+    case "number-open":
+    case "number-close":
+    case "number-confirm":
+    case "number-settle":
+    case "correct-number":
+    case "number-restart":
+    case "complete":
+      return applyGoldNumberAction(sql, revision, command);
+  }
   if (command.action === "nominate") {
     if (voterId === undefined || !(await nominateGoldRepresentative(sql, revision, voterId, command.playerId)).length) {
       throw new GoldConflict("Możesz głosować podczas nominacji wyłącznie na aktywnego członka swojej uczestniczącej drużyny.");
@@ -723,17 +751,17 @@ export async function applyGoldAction({ revision, command }: GoldAction, voterId
     SELECT gold_state, gold_revision FROM game_state
     WHERE id = 1 AND status = 'started' AND active_segment = 'gold-challenge'
   ` as GoldRow[];
-  if (!row || row.gold_revision !== revision) throw new GoldConflict(stale);
+  if (!row || row.gold_revision !== revision) throw new GoldConflict(staleGold);
   const state = normalizeGoldProgress(row.gold_state);
   let next: GoldProgress | null;
   let required: GoldRepresentative[] = [];
   switch (command.action) {
     case "teams":
-      if (state.stage !== "intro") throw new GoldConflict(stale);
+      if (state.stage !== "intro") throw new GoldConflict(staleGold);
       next = { ...state, stage: "nominations", teams: command.teams };
       break;
     case "representative": {
-      if (state.stage !== "nominations") throw new GoldConflict(stale);
+      if (state.stage !== "nominations") throw new GoldConflict(staleGold);
       const [player] = await sql`SELECT id, nickname, team_id AS "teamId" FROM players WHERE id = ${command.playerId} AND active` as GoldRepresentative[];
       if (!player || !state.teams.includes(player.teamId)) throw new GoldConflict("Wybierz aktywnego zawodnika z uczestniczącej drużyny.");
       required = [player];
@@ -748,12 +776,12 @@ export async function applyGoldAction({ revision, command }: GoldAction, voterId
       next = { ...state, stage: "contributions" };
       break;
     case "start":
-      if (state.stage !== "contributions") throw new GoldConflict(stale);
+      if (state.stage !== "contributions") throw new GoldConflict(staleGold);
       return collectGoldContributions(sql, revision, state);
     case "winner": {
       const winner = state.representatives.find((rep) => rep.id === command.playerId);
       if (state.stage !== "live" || !winner) throw new GoldConflict("Wybierz jednego z przedstawicieli tego wyzwania.");
-      return settleGoldEscrow(sql, revision, state, winner);
+      return settleGoldEscrow(sql, revision, { state, winner });
     }
     case "correct-winner": {
       const representative = state.representatives.find((rep) => rep.id === command.playerId);
@@ -761,46 +789,61 @@ export async function applyGoldAction({ revision, command }: GoldAction, voterId
       next = { ...state, firstScoreTeam: representative.teamId === state.winner.teamId ? undefined : representative.teamId };
       break;
     }
-    case "next-game":
-      if (state.stage !== "result") throw new GoldConflict(stale);
-      next = { ...state, stage: "six-intro" };
+    case "restart":
+      if (state.reward) throw new GoldConflict("Wynik rozliczonego wyzwania pozostaje zapisany.");
+      next = null;
       break;
+    default: throw new GoldConflict(staleGold);
+  }
+  if (!(await saveGoldProgress(sql, revision, next, required, next === null ? state.firstEscrowId : undefined)).length) {
+    throw new GoldConflict(required.length ? "Sprawdź, czy wybrani przedstawiciele nadal należą do aktywnych składów." : staleGold);
+  }
+}
+
+async function applyGoldNumberAction(sql: ReturnType<typeof database>, revision: string, command: GoldAction["command"]) {
+  const [row] = await sql`
+    SELECT gold_six_state, gold_six_revision FROM game_state
+    WHERE id = 1 AND status = 'started' AND active_segment = 'gold-six'
+  ` as GoldNumberRow[];
+  if (!row || row.gold_six_revision !== revision) throw new GoldConflict(staleGold);
+  const state = row.gold_six_state ?? initialGoldNumber;
+  let next: GoldNumberProgress;
+  switch (command.action) {
     case "number-open":
-      if (state.stage !== "six-intro") throw new GoldConflict(stale);
+      if (state.stage !== "six-intro") throw new GoldConflict(staleGold);
       next = { ...state, stage: "six-voting", sixRoundId: randomUUID() };
       break;
     case "number-close":
-      if (state.stage !== "six-voting") throw new GoldConflict(stale);
+      if (state.stage !== "six-voting") throw new GoldConflict(staleGold);
       next = { ...state, stage: "six-closed" };
       break;
     case "number-confirm":
-      if (state.stage !== "six-closed") throw new GoldConflict(stale);
+      if (state.stage !== "six-closed") throw new GoldConflict(staleGold);
       next = { ...state, stage: "six-confirmed", sixPendingNumber: command.number };
       break;
     case "number-settle":
-      if (state.stage !== "six-confirmed" || !state.sixPendingNumber) throw new GoldConflict(stale);
-      return settleGoldEscrow(sql, revision, state);
+      if (state.stage !== "six-confirmed" || !state.sixPendingNumber) throw new GoldConflict(staleGold);
+      return settleGoldEscrow(sql, revision, { state, number: state.sixPendingNumber });
     case "correct-number":
       if (!state.sixResult || !state.sixRoundId) throw new GoldConflict("Najpierw rozlicz głosowanie.");
       next = { ...state, sixResult: { ...state.sixResult, scoreNumber: command.number === state.sixResult.number ? undefined : command.number } };
       break;
     case "number-restart":
-      if (state.stage !== "six-result" || !state.sixResult?.void) throw new GoldConflict(stale);
+      if (state.stage !== "six-result" || !state.sixResult?.void) throw new GoldConflict(staleGold);
       next = { ...state, stage: "six-voting", sixRoundId: randomUUID(), sixResult: undefined };
       break;
     case "complete":
-      if (state.stage !== "six-result") throw new GoldConflict(stale);
+      if (state.stage !== "six-result") throw new GoldConflict(staleGold);
       next = { ...state, stage: "completed" };
       break;
-    case "restart":
-      if (state.reward) throw new GoldConflict("Wynik rozliczonej pierwszej gry pozostaje zapisany.");
-      next = null;
-      break;
-    default: throw new GoldConflict(stale);
+    default: throw new GoldConflict(staleGold);
   }
-  if (!(await saveGoldProgress(sql, revision, next, required, next === null ? state.firstEscrowId : undefined)).length) {
-    throw new GoldConflict(required.length ? "Sprawdź, czy wybrani przedstawiciele nadal należą do aktywnych składów." : stale);
-  }
+  const saved = await runWithGameLock(sql, sql`
+    UPDATE game_state SET gold_six_state = ${JSON.stringify(next)}::JSONB, gold_six_revision = gen_random_uuid()
+    WHERE id = 1 AND status = 'started' AND active_segment = 'gold-six' AND gold_six_revision = ${revision}::UUID
+    RETURNING id
+  `);
+  if (!saved.length) throw new GoldConflict(staleGold);
 }
 
 function finaleChipAllocations(sql: ReturnType<typeof database>, winner: TeamId | null, reversedReward?: StoredFinale["chipReward"]) {
@@ -1285,11 +1328,11 @@ export async function ensureDatabase() {
           id SMALLINT PRIMARY KEY CHECK (id = 1),
           status VARCHAR(16) NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'started')),
           started_at TIMESTAMPTZ,
-          active_segment VARCHAR(16) NOT NULL DEFAULT 'solenizant' CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'alkoholicy', 'finale')),
+          active_segment VARCHAR(16) NOT NULL DEFAULT 'solenizant' CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'gold-six', 'alkoholicy', 'finale')),
           solenizant_stage VARCHAR(16) NOT NULL DEFAULT 'intro' CONSTRAINT game_state_solenizant_stage_check CHECK (solenizant_stage IN ('intro', 'question', 'scoring', 'results')),
           current_question_index SMALLINT NOT NULL DEFAULT 0 CONSTRAINT game_state_solenizant_question_index_check CHECK (current_question_index BETWEEN 0 AND 5),
           the_floor_stage VARCHAR(16) NOT NULL DEFAULT 'intro' CONSTRAINT game_state_the_floor_stage_check CHECK (the_floor_stage IN ('intro', 'setup', 'betting', 'live', 'result', 'results')),
-          current_the_floor_duel_sequence SMALLINT NOT NULL DEFAULT 0 CONSTRAINT game_state_the_floor_sequence_check CHECK (current_the_floor_duel_sequence BETWEEN 0 AND 5),
+          current_the_floor_duel_sequence INTEGER NOT NULL DEFAULT 0 CONSTRAINT game_state_the_floor_sequence_nonnegative CHECK (current_the_floor_duel_sequence >= 0),
           sport_stage VARCHAR(16) NOT NULL DEFAULT 'intro' CONSTRAINT game_state_sport_stage_check CHECK (sport_stage IN ('intro', 'setup', 'betting', 'live', 'result', 'bonus-setup', 'bonus-live', 'bonus-result', 'results')),
           current_sport_challenge_sequence SMALLINT NOT NULL DEFAULT 0 CONSTRAINT game_state_sport_challenge_sequence_check CHECK (current_sport_challenge_sequence BETWEEN 0 AND 7),
           current_sport_bonus_sequence SMALLINT NOT NULL DEFAULT 0 CONSTRAINT game_state_sport_bonus_sequence_check CHECK (current_sport_bonus_sequence BETWEEN 0 AND 1),
@@ -1322,13 +1365,25 @@ export async function ensureDatabase() {
         ALTER TABLE game_state ADD COLUMN IF NOT EXISTS alkoholicy_state JSONB,
           ADD COLUMN IF NOT EXISTS alkoholicy_revision UUID NOT NULL DEFAULT gen_random_uuid(),
           ADD COLUMN IF NOT EXISTS gold_state JSONB,
-          ADD COLUMN IF NOT EXISTS gold_revision UUID NOT NULL DEFAULT gen_random_uuid()
+          ADD COLUMN IF NOT EXISTS gold_revision UUID NOT NULL DEFAULT gen_random_uuid(),
+          ADD COLUMN IF NOT EXISTS gold_six_state JSONB,
+          ADD COLUMN IF NOT EXISTS gold_six_revision UUID NOT NULL DEFAULT gen_random_uuid()
       `;
       await sql`
         DO $$
         BEGIN
           ALTER TABLE game_state DROP CONSTRAINT IF EXISTS game_state_active_segment_check;
-          ALTER TABLE game_state ADD CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'alkoholicy', 'finale'));
+          ALTER TABLE game_state ADD CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'gold-six', 'alkoholicy', 'finale'));
+          UPDATE game_state SET
+            active_segment = CASE WHEN active_segment = 'gold-challenge' AND (gold_state->>'stage' <> 'completed' OR gold_state->>'sixResult' IS NOT NULL)
+              THEN 'gold-six' ELSE active_segment END,
+            gold_six_state = CASE WHEN gold_state->>'stage' <> 'completed' OR gold_state->>'sixResult' IS NOT NULL
+              THEN jsonb_strip_nulls(jsonb_build_object('stage', gold_state->'stage', 'sixRoundId', gold_state->'sixRoundId',
+                'sixPendingNumber', gold_state->'sixPendingNumber', 'sixResult', gold_state->'sixResult'))
+              ELSE gold_six_state END,
+            gold_state = (gold_state - ARRAY['sixRoundId', 'sixPendingNumber', 'sixResult']) || '{"stage":"result"}'::JSONB,
+            gold_revision = gen_random_uuid(), gold_six_revision = gen_random_uuid()
+          WHERE gold_state->>'stage' IN ('six-intro', 'six-voting', 'six-closed', 'six-confirmed', 'six-result', 'completed');
           IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'game_state_solenizant_stage_check') THEN
             ALTER TABLE game_state ADD CONSTRAINT game_state_solenizant_stage_check CHECK (solenizant_stage IN ('intro', 'question', 'scoring', 'results'));
           END IF;
@@ -1337,9 +1392,6 @@ export async function ensureDatabase() {
           END IF;
           IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'game_state_the_floor_stage_check') THEN
             ALTER TABLE game_state ADD CONSTRAINT game_state_the_floor_stage_check CHECK (the_floor_stage IN ('intro', 'setup', 'betting', 'live', 'result', 'results'));
-          END IF;
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname IN ('game_state_the_floor_sequence_check', 'game_state_the_floor_seven_slots')) THEN
-            ALTER TABLE game_state ADD CONSTRAINT game_state_the_floor_sequence_check CHECK (current_the_floor_duel_sequence BETWEEN 0 AND 5);
           END IF;
           IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'game_state_sport_stage_check') THEN
             ALTER TABLE game_state ADD CONSTRAINT game_state_sport_stage_check CHECK (sport_stage IN ('intro', 'setup', 'betting', 'live', 'result', 'bonus-setup', 'bonus-live', 'bonus-result', 'results'));
@@ -1414,8 +1466,8 @@ export async function ensureDatabase() {
       await sql`
         CREATE TABLE IF NOT EXISTS the_floor_duels (
           id BIGSERIAL PRIMARY KEY,
-          sequence SMALLINT NOT NULL UNIQUE CHECK (sequence BETWEEN 0 AND 5),
-          category_id VARCHAR(32) NOT NULL,
+          sequence INTEGER NOT NULL UNIQUE CONSTRAINT the_floor_duels_sequence_nonnegative CHECK (sequence >= 0),
+          category_id TEXT NOT NULL,
           stage VARCHAR(16) NOT NULL DEFAULT 'pending' CHECK (stage IN ('pending', 'betting', 'live', 'result')),
           player_a_id BIGINT REFERENCES players(id),
           player_b_id BIGINT REFERENCES players(id),
@@ -1501,13 +1553,21 @@ export async function ensureDatabase() {
       await sql`
         DO $migration$
         BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'game_state'::regclass AND conname = 'game_state_the_floor_seven_slots') THEN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'game_state'::regclass AND conname = 'game_state_the_floor_sequence_nonnegative') THEN
             LOCK TABLE game_state, the_floor_duels IN ACCESS EXCLUSIVE MODE;
-            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'game_state'::regclass AND conname = 'game_state_the_floor_seven_slots') THEN
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'game_state'::regclass AND conname = 'game_state_the_floor_sequence_nonnegative') THEN
               ALTER TABLE game_state DROP CONSTRAINT IF EXISTS game_state_the_floor_sequence_check,
-                ADD CONSTRAINT game_state_the_floor_seven_slots CHECK (current_the_floor_duel_sequence BETWEEN 0 AND 6);
+                DROP CONSTRAINT IF EXISTS game_state_the_floor_seven_slots,
+                ALTER COLUMN current_the_floor_duel_sequence TYPE INTEGER,
+                ADD CONSTRAINT game_state_the_floor_sequence_nonnegative CHECK (current_the_floor_duel_sequence >= 0);
               ALTER TABLE the_floor_duels DROP CONSTRAINT IF EXISTS the_floor_duels_sequence_check,
-                ADD CONSTRAINT the_floor_duels_seven_slots CHECK (sequence BETWEEN 0 AND 6);
+                DROP CONSTRAINT IF EXISTS the_floor_duels_seven_slots,
+                ALTER COLUMN sequence TYPE INTEGER,
+                ALTER COLUMN category_id TYPE TEXT,
+                ADD CONSTRAINT the_floor_duels_sequence_nonnegative CHECK (sequence >= 0);
+              -- The retired deck occupied the slot now used by Rebusy.
+              UPDATE the_floor_duels SET category_id = 'rebusy', item_index = 0
+              WHERE category_id = 'znane-kobiety' AND stage <> 'result';
             END IF;
           END IF;
         END $migration$
@@ -1524,14 +1584,6 @@ export async function ensureDatabase() {
         )
       `;
       await sql`ALTER TABLE floor_device_presence ADD COLUMN IF NOT EXISTS failed_assets JSONB NOT NULL DEFAULT '[]'::JSONB`;
-      await sql`
-        INSERT INTO the_floor_duels (sequence, category_id)
-        SELECT (MAX(duel.sequence) + 1)::SMALLINT, 'politycy'
-        FROM the_floor_duels duel CROSS JOIN game_state game
-        WHERE game.id = 1 AND game.the_floor_stage IN ('setup', 'betting', 'live', 'result')
-        HAVING COUNT(*) BETWEEN 1 AND 6 AND COUNT(*) FILTER (WHERE duel.category_id = 'politycy') = 0
-        ON CONFLICT (sequence) DO NOTHING
-      `;
       await sql`ALTER TABLE the_floor_duels ADD COLUMN IF NOT EXISTS team_a_id VARCHAR(16)`;
       await sql`ALTER TABLE the_floor_duels ADD COLUMN IF NOT EXISTS team_b_id VARCHAR(16)`;
       await sql`ALTER TABLE the_floor_duels ADD COLUMN IF NOT EXISTS active_team_id VARCHAR(16)`;
@@ -1551,11 +1603,6 @@ export async function ensureDatabase() {
           winner_team_id = COALESCE(duel.winner_team_id, (SELECT team_id FROM players WHERE id = duel.winner_id))
       `;
       await sql`UPDATE the_floor_duels SET team_a_time_seconds = ${THE_FLOOR_DUEL_SECONDS} WHERE team_a_time_seconds IS NULL`;
-      // The retired deck occupied the slot now used by Rebusy. Preserve duel identity and wagers.
-      await sql`
-        UPDATE the_floor_duels SET category_id = 'rebusy', item_index = 0
-        WHERE category_id = 'znane-kobiety' AND stage <> 'result'
-      `;
       await sql`UPDATE the_floor_duels SET team_b_time_seconds = ${THE_FLOOR_DUEL_SECONDS} WHERE team_b_time_seconds IS NULL`;
       await sql`ALTER TABLE the_floor_duels ALTER COLUMN team_a_time_seconds SET DEFAULT 45`;
       await sql`ALTER TABLE the_floor_duels ALTER COLUMN team_b_time_seconds SET DEFAULT 45`;
@@ -2014,10 +2061,10 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
         sport_stage, current_sport_challenge_sequence, current_sport_bonus_sequence,
         melodia_stage, current_melodia_song_sequence, melodia_winning_team_id, melodia_settled_at, melodia_pool_rule,
         pojedynki_stage, current_pojedynki_duel_sequence, familiada_state, familiada_revision, finale_state, finale_revision,
-        alkoholicy_state, alkoholicy_revision, gold_state, gold_revision
+        alkoholicy_state, alkoholicy_revision, gold_state, gold_revision, gold_six_state, gold_six_revision
       FROM game_state
       WHERE id = 1
-    ` as SnapshotQuery<GameRow & FamiliadaRow & FinaleRow & AlkoholicyRow & GoldRow>,
+    ` as SnapshotQuery<GameRow & FamiliadaRow & FinaleRow & AlkoholicyRow & GoldRow & GoldNumberRow>,
     sql`
       SELECT id, nickname, team_id, tokens, created_at
       FROM players
@@ -2036,9 +2083,7 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     ` as SnapshotQuery<TeamScoreRow>,
     sql`SELECT COALESCE(SUM(tokens), 0) AS total_tokens FROM players WHERE active = TRUE` as SnapshotQuery<TotalTokensRow>,
     sql`
-      SELECT id, sequence, CASE WHEN category_id IN (
-          SELECT jsonb_array_elements_text(${JSON.stringify(THE_FLOOR_CATEGORY_IDS)}::JSONB)
-        ) THEN category_id ELSE 'archiwalna' END AS category_id,
+      SELECT id, sequence, category_id,
         stage, team_a_id, team_b_id, active_team_id, item_index, item_order, bet_stake,
         team_a_time_seconds, team_b_time_seconds, turn_started_at, started_at, ended_at, winner_team_id, settled_at
       FROM the_floor_duels
@@ -2098,7 +2143,7 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     sql`
       SELECT stake.game_number AS game, stake.player_id, player.nickname, stake.team_id, stake.choice, stake.settled_at
       FROM game_state game JOIN gold_stakes stake ON stake.round_id IN (
-        (game.gold_state->>'firstEscrowId')::UUID, (game.gold_state->>'sixRoundId')::UUID
+        (game.gold_state->>'firstEscrowId')::UUID, (game.gold_six_state->>'sixRoundId')::UUID
       )
       JOIN players player ON player.id = stake.player_id
       WHERE game.id = 1 ORDER BY player.id
@@ -2229,6 +2274,7 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
       duelMarkets,
     },
     goldChallenge: getGoldSnapshot(gameRows[0].gold_state, gameRows[0].gold_revision, players, goldVotes, goldStakes, viewerPlayerId, isAdmin),
+    goldSix: getGoldNumberSnapshot(gameRows[0].gold_six_state, gameRows[0].gold_six_revision, goldStakes, viewerPlayerId, isAdmin),
     finale: getFinaleSnapshot(gameRows[0].finale_state, gameRows[0].finale_revision, teamScores, isAdmin),
   };
 }
@@ -2366,7 +2412,7 @@ export async function resetGame() {
       UPDATE gold_stakes stake SET payout = CASE WHEN player.active THEN 0 ELSE stake.stake END, settled_at = NOW()
       FROM game_state game, players player
       WHERE game.id = 1 AND player.id = stake.player_id AND stake.settled_at IS NULL
-        AND stake.round_id IN ((game.gold_state->>'firstEscrowId')::UUID, (game.gold_state->>'sixRoundId')::UUID)
+        AND stake.round_id IN ((game.gold_state->>'firstEscrowId')::UUID, (game.gold_six_state->>'sixRoundId')::UUID)
       RETURNING stake.player_id, stake.payout
     ),
     refunded_inactive_players AS (
@@ -2411,7 +2457,9 @@ export async function resetGame() {
         alkoholicy_state = NULL,
         alkoholicy_revision = gen_random_uuid(),
         gold_state = NULL,
-        gold_revision = gen_random_uuid()
+        gold_revision = gen_random_uuid(),
+        gold_six_state = NULL,
+        gold_six_revision = gen_random_uuid()
       WHERE id = 1
       RETURNING id
     )
@@ -2593,7 +2641,7 @@ export async function confirmSolenizantScore(input: { questionIndex: number; tea
   return rows[0]?.completed === true || rows[0]?.completed === "t";
 }
 
-/** Seeds six durable category slots and opens The Floor participant setup. */
+/** Seeds the discovered category slots and opens The Floor team setup. */
 export async function startTheFloorSegment() {
   await ensureDatabase();
   const { available } = await getTheFloorCatalogStatus();
@@ -2608,7 +2656,7 @@ export async function startTheFloorSegment() {
     ),
     seeded AS (
       INSERT INTO the_floor_duels (sequence, category_id)
-      SELECT (position - 1)::SMALLINT, category_id
+      SELECT (position - 1)::INTEGER, category_id
       FROM opened CROSS JOIN jsonb_array_elements_text(${JSON.stringify(available)}::JSONB) WITH ORDINALITY AS category(category_id, position)
       ON CONFLICT (sequence) DO NOTHING
       RETURNING id
@@ -2934,15 +2982,14 @@ export function endTheFloorDuel(winnerTeamId: TeamId, eventId: number) {
   return settleStandardTeamDuel("the-floor", winnerTeamId, eventId);
 }
 
-/** Opens the next unconfigured duel slot, or the segment-summary stage after all six categories. */
+/** Appends newly discovered categories and opens the next slot or the segment summary. */
 export async function moveToNextTheFloorDuel() {
   await ensureDatabase();
+  const { available } = await getTheFloorCatalogStatus();
   const sql = database();
-  const rows = (await sql`
+  const rows = (await runWithGameLock(sql, sql`
     WITH current_game AS (
-      SELECT current_the_floor_duel_sequence, (
-        SELECT MIN(sequence) FROM the_floor_duels WHERE sequence > game_state.current_the_floor_duel_sequence
-      ) AS next_sequence
+      SELECT current_the_floor_duel_sequence
       FROM game_state
       WHERE id = 1 AND active_segment = 'the-floor' AND the_floor_stage = 'result'
         AND EXISTS (
@@ -2951,19 +2998,34 @@ export async function moveToNextTheFloorDuel() {
           WHERE duel.sequence = game_state.current_the_floor_duel_sequence
             AND duel.stage = 'result' AND duel.winner_team_id IS NOT NULL AND duel.settled_at IS NOT NULL
         )
-      FOR UPDATE
+    ),
+    appended AS (
+      INSERT INTO the_floor_duels (sequence, category_id)
+      SELECT (SELECT MAX(sequence) FROM the_floor_duels) + ROW_NUMBER() OVER (ORDER BY category.position), category.category_id
+      FROM current_game CROSS JOIN jsonb_array_elements_text(${JSON.stringify(available)}::JSONB)
+        WITH ORDINALITY AS category(category_id, position)
+      WHERE NOT EXISTS (SELECT 1 FROM the_floor_duels duel WHERE duel.category_id = category.category_id)
+      RETURNING sequence
+    ),
+    next_slot AS (
+      SELECT MIN(sequence) AS sequence FROM (
+        SELECT duel.sequence FROM the_floor_duels duel, current_game
+        WHERE duel.sequence > current_game.current_the_floor_duel_sequence
+        UNION ALL
+        SELECT sequence FROM appended
+      ) AS queued
     ),
     advanced AS (
       UPDATE game_state game
       SET
-        current_the_floor_duel_sequence = COALESCE(current_game.next_sequence, current_game.current_the_floor_duel_sequence),
-        the_floor_stage = CASE WHEN current_game.next_sequence IS NULL THEN 'results' ELSE 'setup' END
-      FROM current_game
+        current_the_floor_duel_sequence = COALESCE(next_slot.sequence, current_game.current_the_floor_duel_sequence),
+        the_floor_stage = CASE WHEN next_slot.sequence IS NULL THEN 'results' ELSE 'setup' END
+      FROM current_game CROSS JOIN next_slot
       WHERE game.id = 1
       RETURNING game.the_floor_stage
     )
     SELECT EXISTS (SELECT 1 FROM advanced) AS completed
-  `) as CompletionRow[];
+  `)) as CompletionRow[];
   return rows[0]?.completed === true || rows[0]?.completed === "t";
 }
 

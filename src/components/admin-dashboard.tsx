@@ -13,11 +13,11 @@ import { FinaleAdminControls } from "@/components/finale-admin-controls";
 import { finaleStageLabel } from "@/components/finale-screen";
 import { AlkoholicyAdminControls } from "@/components/alkoholicy-admin-controls";
 import { alkoholicyStageLabel } from "@/components/alkoholicy-screen";
-import { GoldChallengeAdminControls } from "@/components/gold-challenge-admin-controls";
-import { GOLD_TITLE, goldStageLabel } from "@/components/gold-challenge-screen";
+import { GoldChallengeAdminControls, GoldNumberAdminControls } from "@/components/gold-challenge-admin-controls";
+import { goldStageLabel } from "@/components/gold-challenge-screen";
 import { SportAdminControls } from "@/components/sport-admin-controls";
 import { TeamScoreCorrections } from "@/components/team-score-corrections";
-import { POLL_INTERVAL_MS, TEAMS, getSegmentNumber, getTeam } from "@/lib/constants";
+import { GOLD_CHALLENGE_TITLE, GOLD_SIX_TITLE, POLL_INTERVAL_MS, TEAMS, getSegmentNumber, getTeam } from "@/lib/constants";
 import { THE_FLOOR_POLL_INTERVAL_MS } from "@/lib/floor";
 import { formatChips } from "@/lib/chips";
 import { getSolenizantQuestion, SOLENIZANT_LAST_QUESTION_INDEX, SOLENIZANT_QUESTION_COUNT, SOLENIZANT_TITLE } from "@/lib/solenizant";
@@ -26,7 +26,7 @@ import type { AlkoholicyAction, FinaleCommand, GoldAction } from "@/lib/validati
 
 type ApiError = { error?: string };
 
-const AVAILABLE_SEGMENTS = [{ id: "solenizant", name: "Solenizant" }, { id: "the-floor", name: "The Floor" }, { id: "sport", name: "Sport" }, { id: "melodia", name: "Jaka to melodia?" }, { id: "pojedynki", name: "Pojedynki" }, { id: "familiada", name: "Familiada" }, { id: "gold-challenge", name: GOLD_TITLE }, { id: "alkoholicy", name: "ALKOHOLICY" }, { id: "finale", name: "FINAŁ" }] as const;
+const AVAILABLE_SEGMENTS = [{ id: "solenizant", name: "Solenizant" }, { id: "the-floor", name: "The Floor" }, { id: "sport", name: "Sport" }, { id: "melodia", name: "Jaka to melodia?" }, { id: "pojedynki", name: "Pojedynki" }, { id: "familiada", name: "Familiada" }, { id: "gold-challenge", name: GOLD_CHALLENGE_TITLE }, { id: "gold-six", name: GOLD_SIX_TITLE }, { id: "alkoholicy", name: "ALKOHOLICY" }, { id: "finale", name: "FINAŁ" }] as const;
 
 interface AdminDashboardProps {
   initialSnapshot: GameSnapshot;
@@ -143,9 +143,10 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
 
   async function restartSegment() {
     if (snapshot.game.activeSegment === "gold-challenge") {
-      if (window.confirm("Uruchomić złote wyzwanie od początku? Nominacje i wybór drużyn zostaną usunięte.")) await sendGold({ action: "restart" });
+      if (window.confirm("Rozpocząć wyzwanie Najdzielniejszy zawodnik od początku? Nominacje i wybór drużyn zostaną usunięte, a oczekujące wpłaty zwrócone.")) await sendGold({ action: "restart" });
       return;
     }
+    if (snapshot.game.activeSegment === "gold-six") return;
     if (snapshot.game.activeSegment === "alkoholicy") {
       if (window.confirm("Uruchomić segment ALKOHOLICY od początku? Punkty z tego segmentu zostaną odjęte, a oczekujące stawki zwrócone. Zaksięgowane wypłaty pozostaną w saldach.")) await sendAlkoholicy({ action: "restart" });
       return;
@@ -193,7 +194,8 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
   }
 
   async function sendGold(command: GoldAction["command"]) {
-    await postAction("gold-challenge", "/api/segment/gold-challenge", { revision: snapshot.goldChallenge.revision, command });
+    const state = snapshot.game.activeSegment === "gold-six" ? snapshot.goldSix : snapshot.goldChallenge;
+    await postAction("gold-challenge", "/api/segment/gold-challenge", { revision: state.revision, command });
   }
 
   async function resetEntireGame() {
@@ -289,9 +291,11 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
   const finaleActive = activeSegment === "finale" && isStarted;
   const alkoholicyActive = activeSegment === "alkoholicy" && isStarted;
   const goldActive = activeSegment === "gold-challenge" && isStarted;
-  const statusLabel = finaleActive ? finaleStageLabel[snapshot.finale.stage] : alkoholicyActive ? alkoholicyStageLabel[snapshot.alkoholicy.stage] : goldActive ? goldStageLabel[snapshot.goldChallenge.stage] : activeSegment === "the-floor" ? floorStatusLabel : activeSegment === "sport" ? sportStatusLabel : activeSegment === "melodia" ? melodiaStatusLabel : activeSegment === "pojedynki" ? pojedynkiStatusLabel : activeSegment === "familiada" && isStarted ? familiadaPhaseLabel[snapshot.familiada.stage] : solenizantStatusLabel;
+  const goldSixActive = activeSegment === "gold-six" && isStarted;
+  const statusLabel = finaleActive ? finaleStageLabel[snapshot.finale.stage] : alkoholicyActive ? alkoholicyStageLabel[snapshot.alkoholicy.stage] : goldActive ? goldStageLabel[snapshot.goldChallenge.stage] : goldSixActive ? goldStageLabel[snapshot.goldSix.stage] : activeSegment === "the-floor" ? floorStatusLabel : activeSegment === "sport" ? sportStatusLabel : activeSegment === "melodia" ? melodiaStatusLabel : activeSegment === "pojedynki" ? pojedynkiStatusLabel : activeSegment === "familiada" && isStarted ? familiadaPhaseLabel[snapshot.familiada.stage] : solenizantStatusLabel;
   const restartUnavailable = (activeSegment === "finale" && snapshot.finale.stage === "intro")
     || (activeSegment === "alkoholicy" && snapshot.alkoholicy.stage === "intro")
+    || activeSegment === "gold-six"
     || (activeSegment === "gold-challenge" && (snapshot.goldChallenge.stage === "intro" || Boolean(snapshot.goldChallenge.reward)));
   const activeSegmentIndex = AVAILABLE_SEGMENTS.findIndex((segment) => segment.id === activeSegment);
 
@@ -379,7 +383,9 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
             </>
           )}
 
-          {(alkoholicyActive || goldActive) && <h2>{goldActive ? GOLD_TITLE : "ALKOHOLICY"}</h2>}
+          {alkoholicyActive && <h2>ALKOHOLICY</h2>}
+          {goldActive && <h2>{GOLD_CHALLENGE_TITLE}</h2>}
+          {goldSixActive && <h2>{GOLD_SIX_TITLE}</h2>}
 
           {isStarted && activeSegment === "solenizant" && solenizantStage === "intro" ? (
             <>
@@ -454,7 +460,7 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
             </>
           ) : null}
 
-          {error && !finaleActive && !alkoholicyActive && !goldActive ? <p className="form-error" role="alert">{error}</p> : null}
+          {error && !finaleActive && !alkoholicyActive && !goldActive && !goldSixActive ? <p className="form-error" role="alert">{error}</p> : null}
           {removalNotice ? <p className="form-success" role="status">{removalNotice}</p> : null}
         </article>
 
@@ -473,6 +479,7 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
       {finaleActive && <FinaleAdminControls finale={snapshot.finale} disabled={pendingAction !== null} send={sendFinale} error={error} />}
       {alkoholicyActive && <AlkoholicyAdminControls snapshot={snapshot} disabled={pendingAction !== null} send={sendAlkoholicy} error={error} />}
       {goldActive && <GoldChallengeAdminControls snapshot={snapshot} disabled={pendingAction !== null} send={sendGold} error={error} />}
+      {goldSixActive && <GoldNumberAdminControls snapshot={snapshot} disabled={pendingAction !== null} send={sendGold} error={error} />}
       {isStarted && <TeamScoreCorrections snapshot={snapshot} disabled={pendingAction !== null}
         save={(endpoint, body) => postAction("correct-score", endpoint, body)} />}
 

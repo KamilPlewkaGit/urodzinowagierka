@@ -1,7 +1,7 @@
 export type TeamId = "royal" | "ruby" | "emerald" | "onyx";
 
 export type GameStatus = "waiting" | "started";
-export type SegmentId = "solenizant" | "the-floor" | "sport" | "melodia" | "pojedynki" | "familiada" | "gold-challenge" | "alkoholicy" | "finale";
+export type SegmentId = "solenizant" | "the-floor" | "sport" | "melodia" | "pojedynki" | "familiada" | "gold-challenge" | "gold-six" | "alkoholicy" | "finale";
 export type SolenizantStage = "intro" | "question" | "scoring" | "results";
 export type TheFloorStage = "intro" | "setup" | "betting" | "live" | "result" | "results";
 export type TheFloorDuelStage = "pending" | "betting" | "live" | "result";
@@ -301,8 +301,8 @@ export interface AlkoholicySnapshot extends AlkoholicyProgress {
   duelMarkets: [AlkoholicyMarket, AlkoholicyMarket];
 }
 
-export type GoldStage = "intro" | "nominations" | "contributions" | "live" | "result"
-  | "six-intro" | "six-voting" | "six-closed" | "six-confirmed" | "six-result" | "completed";
+export type GoldStage = "intro" | "nominations" | "contributions" | "live" | "result";
+export type GoldNumberStage = "six-intro" | "six-voting" | "six-closed" | "six-confirmed" | "six-result" | "completed";
 export type GoldRepresentative = { id: number; nickname: string; teamId: TeamId };
 export type GoldReward = {
   pool: string;
@@ -312,6 +312,7 @@ export type GoldReward = {
 export type GoldNumberResult = {
   number: number;
   scoreNumber?: number;
+  pointsPerHit?: number;
   correct: number;
   incorrect: number;
   pool: string;
@@ -327,20 +328,28 @@ export interface GoldProgress {
   reward: GoldReward | null;
   firstScoreTeam?: TeamId;
   firstEscrowId?: string;
+}
+
+export interface GoldNumberProgress {
+  stage: GoldNumberStage;
   sixRoundId?: string;
   sixPendingNumber?: number;
   sixResult?: GoldNumberResult;
 }
 
-export interface GoldSnapshot extends Omit<GoldProgress, "firstEscrowId" | "sixRoundId" | "sixPendingNumber"> {
+export interface GoldSnapshot extends Omit<GoldProgress, "firstEscrowId"> {
   revision: string;
   viewerNominationId: number | null;
-  viewerNumber: number | null;
   adminNominations?: Record<number, number>;
   adminContributions?: { players: number; pool: string; shortfalls: string[] };
   adminPreviews?: Partial<Record<TeamId, GoldReward>>;
-  adminNumbers?: { votedIds: number[]; counts?: number[]; reserved: string; pendingNumber?: number };
   firstContributors?: { id: number; nickname: string }[];
+}
+
+export interface GoldNumberSnapshot extends Omit<GoldNumberProgress, "sixRoundId" | "sixPendingNumber"> {
+  revision: string;
+  viewerNumber: number | null;
+  adminNumbers?: { votedIds: number[]; counts?: number[]; reserved: string; pendingNumber?: number };
 }
 
 export interface GameSnapshot {
@@ -355,6 +364,7 @@ export interface GameSnapshot {
   familiada: FamiliadaSnapshot;
   alkoholicy: AlkoholicySnapshot;
   goldChallenge: GoldSnapshot;
+  goldSix: GoldNumberSnapshot;
   finale: FinaleSnapshot;
 }
 

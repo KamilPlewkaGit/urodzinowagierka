@@ -6,9 +6,8 @@ import type { CSSProperties } from "react";
 import { FloorPreloadProgress, useFloorPreload } from "@/components/floor-preload";
 import { CasinoLogo } from "@/components/casino-logo";
 import { ActiveSegment, useGameSession } from "@/components/game-session";
-import { GOLD_TITLE } from "@/components/gold-challenge-screen";
 import { compareChipBalances, formatPolishChips } from "@/lib/chips";
-import { TEAMS, getSegmentNumber, getTeam } from "@/lib/constants";
+import { GOLD_CHALLENGE_TITLE, GOLD_SIX_TITLE, TEAMS, getSegmentNumber, getTeam } from "@/lib/constants";
 import { THE_FLOOR_TITLE } from "@/lib/floor";
 import { MELODIA_TITLE } from "@/lib/melodia";
 import { POJEDYNKI_TITLE } from "@/lib/pojedynki";
@@ -29,7 +28,8 @@ const segmentNames = {
   melodia: MELODIA_TITLE,
   pojedynki: POJEDYNKI_TITLE,
   familiada: "Familiada",
-  "gold-challenge": GOLD_TITLE,
+  "gold-challenge": GOLD_CHALLENGE_TITLE,
+  "gold-six": GOLD_SIX_TITLE,
   alkoholicy: "ALKOHOLICY",
   finale: "FINAŁ",
 } satisfies Record<SegmentId, string>;

@@ -20,4 +20,4 @@ Segment VIII update: The fixed schema accepts `"familiada"`. Navigation resumes 
 
 The fixed schema accepts `"finale"` as the final segment. Navigating away and back resumes the persisted finale screen.
 
-The same navigation accepts `"gold-challenge"` and `"alkoholicy"`; their progress and settlements stay saved when switching.
+The same navigation accepts `"gold-challenge"`, `"gold-six"` and `"alkoholicy"`. Each segment keeps its own progress and settlements when switching.

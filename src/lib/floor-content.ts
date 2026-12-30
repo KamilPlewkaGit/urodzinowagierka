@@ -5,10 +5,26 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { z } from "zod";
 
-import { THE_FLOOR_CATEGORY_IDS, THE_FLOOR_CATEGORY_META } from "@/lib/floor";
 import type { TheFloorContent, TheFloorPreloadManifest, TheFloorPrompt } from "@/lib/types";
 
 const floorDirectory = join(process.cwd(), "public", "the floor");
+const legacyCategories = new Map([
+  ["znajome-twarze", {
+    name: "Znajome twarze",
+    instructions: "Podajcie nazwisko lub pseudonim osoby na zdjęciu. Jeśli widać dwie osoby, wystarczy rozpoznać jedną z nich.",
+    aliases: ["znane-twarze"],
+  }],
+  ["lokalne-miejsca", {
+    name: "Lokalne miejsca",
+    instructions: "Podajcie nazwę lub lokalizację miejsca pokazanego na zdjęciu.",
+    aliases: ["miejsca"],
+  }],
+  ["loga", { name: "Loga", instructions: "Rozpoznajcie markę po logotypie.", aliases: ["logotypy"] }],
+  ["od-tylu", { name: "Czytanie od tyłu", instructions: "Odczytajcie wyraz zapisany od tyłu.", aliases: ["czytanie-od-tylu"] }],
+  ["dzialania", { name: "Działania", instructions: "Policzcie działanie i podajcie wynik.", aliases: ["the-floor-dzialania"] }],
+  ["rebusy", { name: "Rebusy", instructions: "Rozwiążcie rebus widoczny na grafice.", aliases: ["rebus"] }],
+  ["politycy", { name: "Politycy", instructions: "Rozpoznajcie osobę na zdjęciu.", aliases: [] }],
+]);
 const imageExtensions = new Set([".avif", ".gif", ".jpeg", ".jpg", ".png", ".webp"]);
 const imageMimes = new Set(["image/avif", "image/gif", "image/jpeg", "image/png", "image/webp"]);
 const optionalText = z.string().trim().nullish();
@@ -27,17 +43,24 @@ const itemSchema = z.object({
   name: optionalText,
 });
 const orderedItems = z.array(z.unknown()).max(32_768);
-const categorySchema = z.union([orderedItems, z.object({ items: orderedItems }).transform((data) => data.items)]);
+const categorySchema = z.object({
+  items: orderedItems,
+  categoryId: optionalText,
+  category: optionalText,
+  title: optionalText,
+  description: optionalText,
+  instructions: optionalText,
+});
 
-type CategoryId = keyof typeof THE_FLOOR_CATEGORY_META;
+type CategoryData = z.infer<typeof categorySchema>;
 type FloorItem = z.infer<typeof itemSchema>;
 type RasterSource = { kind: "embedded"; mime: string; base64: string } | { kind: "remote"; url: string } | { kind: "local"; path: string; mime: string };
 type ItemPrompt = Exclude<TheFloorPrompt, { kind: "image" }> | RasterSource;
 type CatalogItem = { key: string; prompt: TheFloorPrompt; answer: string | null };
-type Deck = { items: CatalogItem[]; error: string | null };
-type Catalog = { decks: Map<CategoryId, Deck>; assets: Map<string, RasterSource>; manifest: TheFloorPreloadManifest };
+type CategoryMeta = { id: string; name: string; instructions: string };
+type Deck = CategoryMeta & { items: CatalogItem[]; error: string | null };
+type Catalog = { decks: Map<string, Deck>; assets: Map<string, RasterSource>; manifest: TheFloorPreloadManifest };
 
-const categoryIds = THE_FLOOR_CATEGORY_IDS;
 const imageNotFound = "Nie znaleziono obrazu. Sprawdź nazwę pliku i ścieżkę w JSON-ie.";
 const rasterMimes = new Map([
   [".avif", "image/avif"], [".gif", "image/gif"], [".jpeg", "image/jpeg"], [".jpg", "image/jpeg"],
@@ -60,24 +83,25 @@ function slug(value: string) {
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-function resolveCategory(value: string, allowSuffix = false) {
+function resolveLegacyCategory(value: string) {
   const name = slug(value);
-  return categoryIds.find((id) => [id, ...THE_FLOOR_CATEGORY_META[id].aliases]
-    .some((alias) => name === alias || (allowSuffix && name.startsWith(alias + "-"))));
-}
-
-function categoryFromPath(file: string) {
-  const parts = file.split("/");
-  const filename = parts.pop()!;
-  return parts.reverse().map((part) => resolveCategory(part)).find(Boolean)
-    ?? resolveCategory(posix.basename(filename, posix.extname(filename)), true);
-}
-
-function categoryFromData(data: unknown) {
-  if (typeof data === "object" && data !== null && "category" in data && typeof data.category === "string") {
-    return resolveCategory(data.category);
+  for (const [id, { aliases }] of legacyCategories) {
+    if (name === id || aliases.includes(name)) return id;
   }
   return undefined;
+}
+
+function categoryMeta(file: string, data?: CategoryData): CategoryMeta {
+  const filename = posix.parse(file).name;
+  const category = data?.category || "";
+  const id = slug(data?.categoryId ?? "") || resolveLegacyCategory(category || filename) || slug(category) || file;
+  const legacy = legacyCategories.get(id);
+  const filenameLabel = filename.replace(/[_-]+/g, " ");
+  return {
+    id,
+    name: legacy?.name || data?.title || data?.category || (filenameLabel.charAt(0).toLocaleUpperCase("pl-PL") + filenameLabel.slice(1)),
+    instructions: legacy?.instructions || data?.instructions || data?.description || "Rozpoznajcie to, co pokazuje karta.",
+  };
 }
 
 function locateImage(reference: string, jsonFile: string, files: Set<string>) {
@@ -144,7 +168,7 @@ function imageItem(reference: string, item: FloorItem, jsonFile: string, files: 
   return { kind: "remote", url };
 }
 
-function normalizePrompt(item: FloorItem, id: CategoryId, jsonFile: string, files: Set<string>): ItemPrompt {
+function normalizePrompt(item: FloorItem, id: string, jsonFile: string, files: Set<string>): ItemPrompt {
   if (id === "dzialania" && item.expression) {
     return { kind: "text", text: item.expression.replace(/\s*[*/]\s*/g, (operator) => operator.includes("*") ? " × " : " ÷ ") };
   }
@@ -158,7 +182,7 @@ function normalizePrompt(item: FloorItem, id: CategoryId, jsonFile: string, file
 }
 
 async function normalizeItem(
-  value: unknown, id: CategoryId, file: string, files: Set<string>, assets: Map<string, RasterSource>, index: number,
+  value: unknown, id: string, file: string, files: Set<string>, assets: Map<string, RasterSource>, index: number,
 ): Promise<CatalogItem> {
   const parsed = itemSchema.safeParse(value);
   const item = parsed.success ? parsed.data : null;
@@ -186,59 +210,53 @@ async function normalizeItem(
 
 async function loadCatalog(): Promise<Catalog> {
   const assets = new Map<string, RasterSource>();
-  const decks = new Map<CategoryId, Deck>();
+  const decks = new Map<string, Deck>();
   let paths: string[];
   try {
     paths = await listFiles();
   } catch (error) {
     console.error("[The Floor] Nie można odczytać katalogu", error);
-    for (const id of categoryIds) decks.set(id, { items: [], error: "Nie można odczytać folderu z materiałami The Floor." });
-    return { decks, assets, manifest: makeManifest(decks) };
+    return { decks, assets, manifest: makeManifest(decks, "Nie można odczytać folderu z materiałami The Floor.") };
   }
   const files = new Set(paths);
   const jsonFiles = paths.filter((path) => posix.extname(path).toLowerCase() === ".json").sort();
-  const sources = await Promise.all(jsonFiles.map(async (file) => {
-    let id = categoryFromPath(file);
+  const sources = await Promise.all(jsonFiles.map(async (file): Promise<Deck> => {
     try {
       const contents = await readFile(join(floorDirectory, file), "utf8");
       const data: unknown = JSON.parse(contents.replace(/^\uFEFF/, ""));
-      id ??= categoryFromData(data);
-      if (!id) return null;
-      const parsed = categorySchema.safeParse(data);
-      if (!parsed.success) return { id, items: [], error: "Plik JSON kategorii ma nieprawidłową strukturę." };
-      if (!parsed.data.length) return { id, items: [], error: "Kategoria jest pusta. Dodaj pozycje do pliku JSON." };
-      const categoryId = id;
-      const items = await Promise.all(parsed.data.map((item, index) => normalizeItem(item, categoryId, file, files, assets, index)));
-      if (new Set(items.map(({ key }) => key)).size !== items.length) return { id, items: [], error: "Powtarzające się identyfikatory pozycji w pliku JSON." };
-      return { id, items, error: null };
+      const parsed = categorySchema.safeParse(Array.isArray(data) ? { items: data } : data);
+      if (!parsed.success) return { ...categoryMeta(file), items: [], error: "Plik JSON kategorii ma nieprawidłową strukturę." };
+      const meta = categoryMeta(file, parsed.data);
+      if (!parsed.data.items.length) return { ...meta, items: [], error: "Kategoria jest pusta. Dodaj pozycje do pliku JSON." };
+      const items = await Promise.all(parsed.data.items.map((item, index) => normalizeItem(item, meta.id, file, files, assets, index)));
+      if (new Set(items.map(({ key }) => key)).size !== items.length) return { ...meta, items: [], error: "Powtarzające się identyfikatory pozycji w pliku JSON." };
+      return { ...meta, items, error: null };
     } catch (error) {
       console.error("[The Floor] Nie można odczytać JSON-u", { file, error: error instanceof Error ? error.name : "Nieznany błąd" });
-      return id ? { id, items: [], error: "Nie można odczytać pliku JSON kategorii. Sprawdź składnię i dostępność pliku." } : null;
+      return { ...categoryMeta(file), items: [], error: "Nie można odczytać pliku JSON kategorii. Sprawdź składnię i dostępność pliku." };
     }
   }));
 
   for (const source of sources) {
-    if (!source) continue;
-    const { id, items, error } = source;
-    const deck = decks.has(id) ? { items: [], error: "Znaleziono kilka plików JSON dla tej kategorii. Pozostaw jeden." } : { items, error };
-    if (deck.error) console.warn("[The Floor] Problem z kategorią", { id, error: deck.error });
-    decks.set(id, deck);
+    const previous = decks.get(source.id);
+    if (previous && !source.error && !previous.error && JSON.stringify(source) === JSON.stringify(previous)) continue;
+    const deck = previous ? { ...source, items: [], error: "Identyfikator kategorii jest wspólny dla różnych plików JSON. Nadaj im różne categoryId." } : source;
+    if (deck.error) console.warn("[The Floor] Problem z kategorią", { id: deck.id, error: deck.error });
+    decks.set(deck.id, deck);
   }
-  return { decks, assets, manifest: makeManifest(decks) };
+  return { decks, assets, manifest: makeManifest(decks, decks.size ? undefined : "Brak plików JSON z materiałami The Floor.") };
 }
 
-function makeManifest(decks: Catalog["decks"]): TheFloorPreloadManifest {
+function makeManifest(decks: Catalog["decks"], catalogError?: string): TheFloorPreloadManifest {
   const urls = new Set<string>();
   const labels: Record<string, string> = {};
-  const issues: string[] = [];
-  for (const id of categoryIds) {
-    const name = THE_FLOOR_CATEGORY_META[id].name;
-    const deck = decks.get(id);
-    if (!deck || deck.error) {
-      issues.push(name + " – " + (deck?.error ?? "Brak pliku JSON dla tej kategorii."));
+  const issues = catalogError ? [catalogError] : [];
+  for (const { name, items, error } of decks.values()) {
+    if (error) {
+      issues.push(name + " – " + error);
       continue;
     }
-    for (const item of deck.items) {
+    for (const item of items) {
       if (item.prompt.kind === "image") {
         urls.add(item.prompt.url);
         labels[item.prompt.url] ??= name + ", ID " + item.key;
@@ -256,28 +274,24 @@ function getCatalog() {
   return catalogPromise ??= loadCatalog();
 }
 
-function getCategoryId(id: string): CategoryId | undefined {
-  return categoryIds.find((candidate) => candidate === id);
-}
-
 export async function getTheFloorContent(
   categoryId: string, itemIndex: number | null, isAdmin: boolean, itemKey?: string,
 ): Promise<TheFloorContent> {
-  const id = getCategoryId(categoryId);
-  const meta = id ? THE_FLOOR_CATEGORY_META[id] : { name: "Nieznana kategoria", instructions: "" };
-  const deck = id ? (await getCatalog()).decks.get(id) : undefined;
+  const deck = (await getCatalog()).decks.get(categoryId);
+  const meta = deck ?? legacyCategories.get(categoryId);
   const itemCount = deck?.items.length ?? 0;
   const categoryError = deck?.error ?? (deck ? null : "Brak pliku JSON dla tej kategorii.");
   const item = itemIndex === null ? null : itemKey === undefined
     ? deck?.items[itemIndex] : deck?.items.find(({ key }) => key === itemKey);
   const prompt = itemIndex === null || categoryError ? null
     : item?.prompt ?? { kind: "error" as const, message: "Ta pozycja jest niedostępna. Przejdź do następnej." };
-  return { name: meta.name, instructions: meta.instructions, itemCount, categoryError, prompt, ...(isAdmin && itemIndex !== null ? { adminAnswer: item?.answer ?? null } : {}) };
+  return { name: meta?.name ?? "Nieznana kategoria", instructions: meta?.instructions ?? "", itemCount, categoryError, prompt, ...(isAdmin && itemIndex !== null ? { adminAnswer: item?.answer ?? null } : {}) };
 }
 
 export async function getTheFloorCatalogStatus() {
   const { decks, manifest } = await getCatalog();
-  return { available: categoryIds.filter((id) => Boolean(decks.get(id)?.items.length)), errors: manifest.issues };
+  const order = new Set([...legacyCategories.keys(), ...decks.keys()]);
+  return { available: [...order].filter((id) => Boolean(decks.get(id)?.items.length)), errors: manifest.issues };
 }
 
 export async function getTheFloorPreloadManifest() {

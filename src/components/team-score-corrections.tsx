@@ -47,25 +47,23 @@ function getCorrections(snapshot: GameSnapshot): Correction[] {
     });
   }
   if (segment === "gold-challenge") {
-    const { revision, representatives, reward, winner, firstScoreTeam, sixResult } = snapshot.goldChallenge;
-    const endpoint = "/api/segment/gold-challenge";
-    const corrections: Correction[] = [];
+    const { revision, representatives, reward, winner, firstScoreTeam } = snapshot.goldChallenge;
     const scoredRepresentative = firstScoreTeam ? representatives.find((rep) => rep.teamId === firstScoreTeam) : winner;
-    if (reward && scoredRepresentative) {
-      corrections.push({
-        label: "Najdzielniejszy zawodnik", revision, current: String(scoredRepresentative.id), endpoint,
-        options: representatives.map((rep) => ({ value: String(rep.id), label: rep.nickname + " · " + getTeam(rep.teamId).name })),
-        body: (value) => ({ revision, command: { action: "correct-winner", playerId: Number(value) } }),
-      });
-    }
-    if (sixResult && snapshot.goldChallenge.adminNumbers) {
-      corrections.push({
-        label: "Szczęśliwa szóstka · poprawny numer", revision, current: String(sixResult.scoreNumber ?? sixResult.number), endpoint,
-        options: ["1", "2", "3", "4", "5", "6"].map((value) => ({ value, label: value })),
-        body: (value) => ({ revision, command: { action: "correct-number", number: Number(value) } }),
-      });
-    }
-    return corrections;
+    if (!reward || !scoredRepresentative) return [];
+    return [{
+      label: "Najdzielniejszy zawodnik", revision, current: String(scoredRepresentative.id), endpoint: "/api/segment/gold-challenge",
+      options: representatives.map((rep) => ({ value: String(rep.id), label: rep.nickname + " · " + getTeam(rep.teamId).name })),
+      body: (value) => ({ revision, command: { action: "correct-winner", playerId: Number(value) } }),
+    }];
+  }
+  if (segment === "gold-six") {
+    const { revision, sixResult, adminNumbers } = snapshot.goldSix;
+    if (!sixResult || !adminNumbers) return [];
+    return [{
+      label: "Szczęśliwa szóstka · poprawny numer", revision, current: String(sixResult.scoreNumber ?? sixResult.number), endpoint: "/api/segment/gold-challenge",
+      options: ["1", "2", "3", "4", "5", "6"].map((value) => ({ value, label: value })),
+      body: (value) => ({ revision, command: { action: "correct-number", number: Number(value) } }),
+    }];
   }
   return [];
 }

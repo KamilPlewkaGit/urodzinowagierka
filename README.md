@@ -1,6 +1,6 @@
 # The Grand Table
 
-The Grand Table is a polished, casino-inspired multiplayer team game. A participant selects one of four teams, receives 100 virtual chips, and opens a live dashboard. A separately authenticated administrator controls SOLENIZANT, The Floor, SPORT, JAKA TO MELODIA?, POJEDYNKI, FAMILIADA, KTO GRA GRUBO, WYGRAĆ MUSI, ALKOHOLICY, and FINAŁ, manages available segments, resets/restarts explicit state, inspects players, sets an exact player balance, and safely deactivates a player.
+The Grand Table is a polished, casino-inspired multiplayer team game. A participant selects one of four teams, receives 100 virtual chips, and opens a live dashboard. A separately authenticated administrator controls SOLENIZANT, The Floor, SPORT, JAKA TO MELODIA?, POJEDYNKI, FAMILIADA, NAJDZIELNIEJSZY ZAWODNIK, SZCZĘŚLIWA SZÓSTKA, ALKOHOLICY, and FINAŁ, manages available segments, resets/restarts explicit state, inspects players, sets an exact player balance, and safely deactivates a player.
 
 The application handles registration and sessions, team points, virtual chips, administrator controls, and the listed segments. It contains no real-money functions or player-submitted answers.
 
@@ -17,7 +17,7 @@ Browser client
   ├─ POST /api/segment/solenizant/* ──► Admin-only stage and scoring writes
   ├─ POST /api/segment/floor/* ───────► Floor team selection, betting, timer and result writes
   ├─ POST /api/segment/familiada ─────► Familiada admin actions, player buzzes and match bets
-  ├─ POST /api/segment/gold-challenge ─► Gold challenge admin actions and player nominations
+  ├─ POST /api/segment/gold-challenge ─► Admin commands, player nominations and number votes for the two gold segments
   ├─ POST /api/segment/alkoholicy ────► Alkoholicy admin actions and player bets
   ├─ POST /api/segment/finale ────────► Admin-only FINAŁ transitions
   ├─ POST /api/admin/game/* ──────────► Admin-only navigation and full reset
@@ -130,7 +130,7 @@ Segment VIII adds `src/app/api/segment/familiada/route.ts`, the server-only `src
 
 The final segment adds `src/app/api/segment/finale/route.ts`, the server-only `src/lib/finale.ts`, and `src/components/finale-screen.tsx`, `finale-admin-controls.tsx` and `finale.module.css`, each with matching documentation.
 
-The two segments before FINAŁ use `src/app/api/segment/gold-challenge/route.ts` and `src/app/api/segment/alkoholicy/route.ts`, with server rules in `src/lib/gold-challenge.ts` and `src/lib/alkoholicy.ts`. Their player screens, admin controls and CSS modules are in `src/components/` under the same name prefixes. The two player forms share `src/components/segment-command.ts` for submitting an intent and refreshing the snapshot.
+Najdzielniejszy zawodnik and Szczęśliwa szóstka share `src/app/api/segment/gold-challenge/route.ts` and have separate screens and control panels in the `src/components/gold-challenge-*` modules. ALKOHOLICY uses its own `src/app/api/segment/alkoholicy/route.ts`. Their server rules live in `src/lib/gold-challenge.ts` and `src/lib/alkoholicy.ts`. Player forms share `src/components/segment-command.ts` to submit commands and refresh the snapshot.
 
 ## Modules and responsibilities
 
@@ -146,7 +146,7 @@ The two segments before FINAŁ use `src/app/api/segment/gold-challenge/route.ts`
 | `src/lib/familiada.ts` | Server-only ordered question bank, gameplay transitions and role-specific snapshot projection. |
 | `src/lib/finale.ts` | Server-only qualification rules, four ordered questions, transitions, and answer projection. |
 | `src/lib/alkoholicy.ts` / `src/lib/gold-challenge.ts` | Server rules for the two Alkoholicy games and role-specific nomination and reward previews for the gold challenge. |
-| `src/lib/chips.ts` / `constants.ts` / `types.ts` / `solenizant.ts` / `floor.ts` / `sport.ts` / `melodia.ts` / `pojedynki.ts` | Decimal chip display helper, stable metadata/contracts, fixed questions, The Floor category metadata and timing, SPORT schedule, music metadata, and four-duel metadata shared by UI and server code. |
+| `src/lib/chips.ts` / `constants.ts` / `types.ts` / `solenizant.ts` / `floor.ts` / `sport.ts` / `melodia.ts` / `pojedynki.ts` | Decimal chip display helper, stable metadata/contracts, fixed questions, The Floor timing, SPORT schedule, music metadata, and four-duel metadata shared by UI and server code. |
 
 ## Data model
 
@@ -168,7 +168,7 @@ Chip balances are represented as server decimal strings in the API snapshot and 
 
 ### `game_state`
 
-There is exactly one current game row (`id = 1`). It has `status` (`waiting` or `started`), nullable `started_at`, and `active_segment` (`solenizant`, `the-floor`, `sport`, `melodia`, `pojedynki`, `familiada`, `gold-challenge`, `alkoholicy`, or `finale`). It stores independent segment stages. SPORT has a main-challenge sequence (0–7) and bonus sequence (0–1). Melodia has a song sequence (0–4), a winner and a settlement timestamp. Pojedynki has a duel sequence (0–3). Familiada, ALKOHOLICY, the gold challenge and FINAŁ store separate JSONB progress documents with UUID revisions in `game_state`. Switching segments preserves saved progress.
+There is exactly one current game row (`id = 1`). It has `status` (`waiting` or `started`), nullable `started_at`, and `active_segment` (`solenizant`, `the-floor`, `sport`, `melodia`, `pojedynki`, `familiada`, `gold-challenge`, `gold-six`, `alkoholicy`, or `finale`). It stores independent segment stages. SPORT has a main-challenge sequence (0–7) and bonus sequence (0–1). Melodia has a song sequence (0–4), a winner and a settlement timestamp. Pojedynki has a duel sequence (0–3). Familiada, ALKOHOLICY, Najdzielniejszy zawodnik, Szczęśliwa szóstka and FINAŁ each store a JSONB progress document with a UUID revision in `game_state`. Switching segments preserves saved progress.
 
 ### `solenizant_team_scores`
 
@@ -176,7 +176,7 @@ There is one row for each of the four stable team IDs. `points` starts at zero a
 
 ### Klasyfikacja ogólna drużyn
 
-Odczyt punktacji dolicza do zapisanych punktów rozliczone zwycięstwa The Floor, po 1 punkcie za rozliczony pojedynek POJEDYNKÓW, zwycięstwo w głównym wyzwaniu SPORT, potwierdzony mecz Familiady i zwycięzcę Najdzielniejszego zawodnika. W Szczęśliwej szóstce dolicza po 1 punkcie za każdy trafiony, rozliczony głos do drużyny zapisanej przy stawce. Bonusy SPORT zachowują liczbę punktów wpisaną przez prowadzącego. Migawka `GET /api/game/state` przekazuje tę samą klasyfikację administratorowi i graczom.
+Odczyt punktacji dolicza do zapisanych punktów rozliczone zwycięstwa The Floor, po 1 punkcie za rozliczony pojedynek POJEDYNKÓW, zwycięstwo w głównym wyzwaniu SPORT, potwierdzony mecz Familiady i zwycięzcę Najdzielniejszego zawodnika. W Szczęśliwej szóstce każda osoba, która trafi numer, zdobywa 5 punktów dla drużyny zapisanej przy stawce. Wcześniej rozliczone rundy zachowują przelicznik 1 punktu za głos. Bonusy SPORT zachowują liczbę punktów wpisaną przez prowadzącego. Migawka `GET /api/game/state` przekazuje tę samą klasyfikację administratorowi i graczom.
 
 Kluczem wyniku jest zapisany identyfikator pojedynku albo wyzwania, indeks meczu Familiady w bieżącym stanie segmentu, zapis zwycięzcy pierwszej złotej gry albo UUID głosowania i ID gracza. Odczyt obejmuje również wcześniejsze rozliczone wyniki, jeśli ich zapisy nadal istnieją. Ponowne żądanie i nawigacja nie tworzą dodatkowych zapisów punktowych. **Korekta punktacji drużyn** w panelu prowadzącego zastępuje wynik używany przez klasyfikację. Można zmienić zwycięzcę głównego wyzwania lub pojedynku na jednego z uczestników, decyzję o remisie w zakończonym meczu Familiady, przedstawiciela w pierwszej złotej grze lub numer w drugiej. Korekty weryfikują bieżącą rewizję. Zaksięgowane zakłady, zwroty i wypłaty pozostają w saldach.
 
@@ -186,7 +186,7 @@ Each row is uniquely keyed by question index. Inserting this row, incrementing s
 
 ### `the_floor_duels`
 
-The Floor has up to seven durable category slots (`sequence` 0–6), each with a fixed category ID, stage, two competing team IDs, an active team ID, a shuffled list of stable item IDs, the current position, both stored team timer bases, a server turn timestamp, winning team, and one-time settlement timestamp. The client derives a smooth display countdown from the stored timer plus timestamp; it never writes elapsed time. Every control action locks the current duel and recalculates time in PostgreSQL using `NOW()`. Migration preserves legacy player-reference columns only to backfill the new team fields; new workflow writes team fields exclusively.
+The Floor stores one duel slot per discovered category, with a zero-based integer `sequence`, a text `category_id`, stage, two competing team IDs, an active team ID, a shuffled list of stable item IDs, the current position, both team timer bases, a server turn timestamp, winning team, and one-time settlement timestamp. The client derives the display countdown from the stored timer and timestamp. Every timer action locks the current duel and recalculates time in PostgreSQL using `NOW()`. Migration widens the sequence and category ID columns and preserves existing duel positions and results.
 
 Zatwierdzone i rozliczone zwycięstwo daje drużynie 1 punkt w klasyfikacji ogólnej. Dotyczy to także zapisanych wcześniej rozliczonych pojedynków. Restart The Floor usuwa wyniki i punkty tego segmentu oraz zwraca oczekujące stawki. Zaksięgowane wypłaty pozostają w saldach.
 
@@ -211,7 +211,7 @@ Zatwierdzenie wyniku przez `POST /api/segment/floor/end` wymaga `{ eventId, winn
 
 ### Treści i gotowość The Floor
 
-Kategorie to **Znajome twarze**, **Lokalne miejsca**, **Loga**, **Czytanie od tyłu**, **Działania**, **Rebusy** i **Politycy**. Serwer losuje kolejność danego zestawu przy zatwierdzaniu drużyn i zapisuje listę identyfikatorów pojedynku. Wszystkie ekrany widzą to samo pytanie, a odpowiedź pozostaje w zweryfikowanej migawce administratora. Zapisane pojedynki Loga i Lokalnych miejsc zachowują kolejność pozostałych kart po usunięciu pozycji z katalogu. Kategoria Loga zawiera 34 karty po usunięciu Dior, Zara, Porsche i DHL. W istniejącym niezakończonym segmencie kategoria Politycy trafia na koniec dostępnych pojedynków.
+Serwer wyszukuje pliki JSON rekurencyjnie w `public/the floor/` i tworzy po jednym pojedynku na kategorię. Identyczne kopie tej samej kategorii tworzą jeden pojedynek. Zapisane identyfikatory i kolejność dotychczasowych kategorii są zachowane. Przy przejściu po rozliczonym pojedynku serwer dopisuje nowe kategorie na koniec otwartego segmentu. Przy zatwierdzaniu drużyn losuje kolejność kart danego zestawu i zapisuje ich identyfikatory. Wszystkie ekrany widzą bieżące pytanie, a odpowiedź otrzymuje zweryfikowany administrator. Zapisane pojedynki Loga i Lokalnych miejsc zachowują kolejność pozostałych kart po usunięciu pozycji z katalogu. Kategoria Loga zawiera 34 karty po usunięciu Dior, Zara, Porsche i DHL.
 
 `GET /api/segment/floor/preload` zwraca wersjonowaną listę unikatowych grafik. Każdy klient wczytuje i dekoduje do czterech naraz. Adresy identyczne z tymi używanymi w grze mają identyfikator skrótu treści i używają pamięci podręcznej przeglądarki. `POST /api/segment/floor/preload` zapisuje obecność karty, postęp i błędy w `floor_device_presence`. Obecność wygasa po 30 sekundach bez raportu. Serwer wpuszcza do pojedynku, gdy urządzenie prowadzącego i wszystkie obecne urządzenia graczy zgłosiły dekodowanie całego aktualnego katalogu. Dołączające urządzenia też rozpoczynają wczytywanie. Panel prowadzącego pokazuje postęp i błędy według kategorii oraz ID pozycji. Ponowienie wczytuje wyłącznie brakujące zasoby.
 
@@ -411,13 +411,19 @@ The sixth segment has focused protected routes: administrator-only `start`, `con
 
 ## KTO GRA GRUBO, WYGRAĆ MUSI
 
-**Gra 1 – Najdzielniejszy zawodnik.** Prowadzący wybiera od dwóch do czterech drużyn, gracze nominują po jednej osobie ze swojej drużyny, a prowadzący potwierdza przedstawicieli. Po podglądzie wpłat start pobiera 10 żetonów od każdego aktywnego członka wybranych drużyn, także od przyszłych zwycięzców. Pula i skład zostają zapisane przed fizycznym wyzwaniem. Po zatwierdzeniu zwycięskiego przedstawiciela jego drużyna otrzymuje 1 punkt w klasyfikacji ogólnej. Cała pula trafia do członków jego drużyny z zapisanego składu. Przy 20 wpłatach i pięciu zwycięzcach jest to 40 żetonów brutto i 30 zysku na zwycięzcę. Następnie **Przejdź do gry nr 2** otwiera drugą grę.
+Prowadzący otwiera każdą konkurencję osobno z nawigacji segmentów. Przełączenie planszy zachowuje etap, rezerwy i rozliczenia obu konkurencji.
 
-**Gra 2 – Szczęśliwa szóstka.** Każdy aktywny gracz może potwierdzić jeden numer od 1 do 6 za 10 żetonów. Głos jest zapisany jednokrotnie. Przed zamknięciem prowadzący widzi status głosowania i wielkość rezerwy. Po zamknięciu widzi też liczebności według numeru. Prowadzący wybiera i potwierdza poprawny numer, po czym osobno zatwierdza wypłatę i ujawnienie wyniku. Przy ujawnieniu każdy trafiony głos daje 1 punkt drużynie głosującego. Trafione głosy odzyskują stawki i dzielą wszystkie nietrafione stawki. Przy braku trafień wszyscy odzyskują pełne stawki, a drużyny dostają zero punktów. Wtedy można zakończyć segment albo jawnie otworzyć nową rundę, która zastępuje poprzednią w klasyfikacji.
+### IX A – Najdzielniejszy zawodnik
 
-Polecenia administratora `correct-winner` z `playerId` i `correct-number` z `number` korzystają z bieżącej rewizji `/api/segment/gold-challenge`. Zapis korekty zastępuje podstawę punktacji. W drugiej grze klasyfikacja przelicza głosy z tej samej rundy według skorygowanego numeru.
+Prowadzący wybiera od dwóch do czterech drużyn, gracze nominują po jednej osobie ze swojej drużyny, a prowadzący potwierdza przedstawicieli. Po podglądzie wpłat start pobiera 10 żetonów od każdego aktywnego członka wybranych drużyn, także od przyszłych zwycięzców. Pula i skład zostają zapisane przed fizycznym wyzwaniem. Po zatwierdzeniu zwycięskiego przedstawiciela jego drużyna otrzymuje 1 punkt w klasyfikacji ogólnej. Cała pula trafia do członków jego drużyny z zapisanego składu. Przy 20 wpłatach i pięciu zwycięzcach jest to 40 żetonów brutto i 30 zysku na zwycięzcę.
 
-Obie gry zapisują rezerwę w `gold_stakes` według rundy i gracza. Pobrania i wypłaty trafiają do `gold_chip_transfers`. Blokada gry, rewizja i klucz rundy uniemożliwiają ponowne pobranie lub wypłatę. Dzielenie używa czterech miejsc po przecinku i rozdziela resztę według ID. Złożone głosy i uprawnienia do puli przetrwają rozłączenie. Przed ujawnieniem migawka gracza podaje tylko jego głos. Rozliczone wcześniej pierwsze wyzwanie można kontynuować od gry nr 2 z zachowaniem historycznych wypłat.
+### IX B – Szczęśliwa szóstka
+
+Każdy aktywny gracz może potwierdzić jeden numer od 1 do 6 za 10 żetonów. Głos jest zapisany jednokrotnie. Przed zamknięciem prowadzący widzi status głosowania i wielkość rezerwy. Po zamknięciu widzi też liczebności według numeru. Prowadzący wybiera i potwierdza poprawny numer, po czym osobno zatwierdza wypłatę i ujawnienie wyniku. Każdy trafiony głos daje 5 punktów drużynie głosującego. Osoby, które trafiły, odzyskują stawki i dzielą wszystkie nietrafione stawki. Przy braku trafień wszyscy odzyskują pełne stawki, a drużyny dostają zero punktów. Wtedy można zakończyć segment albo otworzyć nową rundę, która zastępuje poprzednią w klasyfikacji.
+
+Polecenia administratora `correct-winner` z `playerId` i `correct-number` z `number` trafiają do `/api/segment/gold-challenge`. Wymagają rewizji odpowiednio z `goldChallenge` i `goldSix` w migawce. Po korekcie klasyfikacja używa skorygowanego zwycięzcy lub głosów na skorygowany numer z tej samej rundy.
+
+Obie konkurencje zapisują rezerwę w `gold_stakes` według rundy i gracza. Pobrania i wypłaty trafiają do `gold_chip_transfers`. Blokada gry, rewizja i klucz rundy uniemożliwiają ponowne pobranie lub wypłatę. Dzielenie używa czterech miejsc po przecinku i rozdziela resztę według ID. Przed ujawnieniem migawka gracza podaje tylko jego głos. Pierwsze żądanie po wdrożeniu rozdziela dawny wspólny stan na `gold_state` i `gold_six_state` z zachowaniem etapu, zapisanych głosów i rozliczeń.
 
 ## ALKOHOLICY
 

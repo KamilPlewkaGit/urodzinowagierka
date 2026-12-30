@@ -47,7 +47,7 @@ export const adminChipAdjustmentSchema = z.object({
 
 export const adminPlayerRemovalSchema = z.object({ playerId: playerIdSchema });
 
-export const activeSegmentSchema = z.object({ segmentId: z.enum(["solenizant", "the-floor", "sport", "melodia", "pojedynki", "familiada", "gold-challenge", "alkoholicy", "finale"]) });
+export const activeSegmentSchema = z.object({ segmentId: z.enum(["solenizant", "the-floor", "sport", "melodia", "pojedynki", "familiada", "gold-challenge", "gold-six", "alkoholicy", "finale"]) });
 
 export const alkoholicyActionSchema = z.object({
   revision: z.uuid(),
@@ -69,7 +69,8 @@ export const goldActionSchema = z.object({
     z.object({ action: z.literal("teams"), teams: z.array(teamIdSchema).min(2).max(4).refine((teams) => new Set(teams).size === teams.length) }),
     z.object({ action: z.enum(["nominate", "representative", "winner", "correct-winner"]), playerId: playerIdSchema }),
     z.object({ action: z.enum(["number-vote", "number-confirm", "correct-number"]), number: z.number().int().min(1).max(6) }),
-    z.object({ action: z.enum(["prepare", "start", "next-game", "number-open", "number-close", "number-settle", "number-restart", "complete", "restart"]) }),
+    z.object({ action: z.enum(["prepare", "start", "restart"]) }),
+    z.object({ action: z.enum(["number-open", "number-close", "number-settle", "number-restart", "complete"]) }),
   ]),
 });
 

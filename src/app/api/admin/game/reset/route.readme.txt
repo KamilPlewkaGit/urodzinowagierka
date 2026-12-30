@@ -20,4 +20,4 @@ Segment VIII update: The same transaction clears Familiada match state and wager
 
 An explicit full reset also clears FINAŁ qualification, progress and history and rotates its revision. FINAŁ's separate completion command preserves the final and prior game history.
 
-Full reset clears Alkoholicy progress and wagers and the gold challenge's live state and nominations. It rotates both revisions and preserves the historical gold transfer ledger.
+Full reset clears Alkoholicy progress and wagers, the states of both gold competitions and nominations. It rotates their revisions and preserves the historical gold transfer ledger.

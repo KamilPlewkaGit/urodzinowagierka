@@ -1,11 +1,12 @@
 import "server-only";
 
 import { compareChipBalances } from "@/lib/chips";
-import type { GoldProgress, GoldReward, GoldSnapshot, Player } from "@/lib/types";
+import type { GoldNumberProgress, GoldNumberSnapshot, GoldProgress, GoldReward, GoldSnapshot, Player } from "@/lib/types";
 
 export const GOLD_CONTRIBUTION = 10;
 export class GoldConflict extends Error {}
 export const initialGold: GoldProgress = { stage: "intro", teams: [], representatives: [], winner: null, reward: null };
+export const initialGoldNumber: GoldNumberProgress = { stage: "six-intro" };
 
 export type GoldStakeView = {
   game: number;
@@ -23,7 +24,6 @@ function decimal(units: bigint) {
 export function normalizeGoldProgress(state: GoldProgress | null) {
   if (!state) return initialGold;
   if (state.stage === "live" && !state.firstEscrowId) return { ...state, stage: "contributions" as const };
-  if (state.stage === "completed" && !state.sixResult) return { ...state, stage: "result" as const };
   return state;
 }
 
@@ -32,12 +32,11 @@ export function getGoldSnapshot(
   votes: { candidate_id: number; votes: number; viewer_vote: boolean }[],
   stakes: GoldStakeView[], viewerId: number | undefined, admin: boolean,
 ): GoldSnapshot {
-  const { firstEscrowId, sixRoundId, sixPendingNumber, ...progress } = normalizeGoldProgress(state);
+  const { firstEscrowId, ...progress } = normalizeGoldProgress(state);
   const result: GoldSnapshot = {
     ...progress,
     revision,
     viewerNominationId: votes.find((row) => row.viewer_vote)?.candidate_id ?? null,
-    viewerNumber: stakes.find((row) => row.game === 2 && row.player_id === viewerId)?.choice ?? null,
     ...(firstEscrowId && progress.reward ? {
       firstContributors: stakes.filter((row) => row.game === 1).map((row) => ({ id: row.player_id, nickname: row.nickname })),
     } : {}),
@@ -71,7 +70,19 @@ export function getGoldSnapshot(
       return [team, reward];
     }));
   }
-  if (sixRoundId) {
+  return result;
+}
+
+export function getGoldNumberSnapshot(
+  state: GoldNumberProgress | null, revision: string, stakes: GoldStakeView[], viewerId: number | undefined, admin: boolean,
+): GoldNumberSnapshot {
+  const { sixRoundId, sixPendingNumber, ...progress } = state ?? initialGoldNumber;
+  const result: GoldNumberSnapshot = {
+    ...progress,
+    revision,
+    viewerNumber: stakes.find((row) => row.game === 2 && row.player_id === viewerId)?.choice ?? null,
+  };
+  if (admin && sixRoundId) {
     const ballots = stakes.filter((row) => row.game === 2);
     result.adminNumbers = {
       votedIds: ballots.map((row) => row.player_id),

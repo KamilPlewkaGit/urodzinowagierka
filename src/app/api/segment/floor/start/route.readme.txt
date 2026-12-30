@@ -10,4 +10,4 @@ Backend/database interactions: Verifies the session and calls `startTheFloorSegm
 
 Implementation details: The server returns a Polish conflict when no usable decks are available. It accepts no browser-defined categories, teams, or player data.
 
-Otwarcie przygotowań zapisuje maksymalnie siedem kategorii. Gotowość urządzeń jest sprawdzana przed faktycznym uruchomieniem pojedynku.
+Otwarcie przygotowań zapisuje po jednym slocie na odkrytą kategorię. Gotowość urządzeń jest sprawdzana przed faktycznym uruchomieniem pojedynku.

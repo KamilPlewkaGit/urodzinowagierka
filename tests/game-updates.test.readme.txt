@@ -2,10 +2,12 @@ Testy HTTP na zbudowanej aplikacji. Uruchamiają tymczasowy serwer, weryfikują 
 
 Sprawdzają cztery nazwy w wyborze drużyny, lobby, punktacji, panelu prowadzącego i widoku obserwatora we wszystkich segmentach. Weryfikują też nazwy w zakładach i wynikach The Floor oraz na planszy finału. Po odświeżeniu i ponownym dołączeniu porównują istniejące dane graczy i punktację z zapisem po rozliczeniu.
 
-The Floor sprawdza wszystkie grafiki z manifestu, nowe zestawy Lokalnych miejsc i Loga oraz punkty po zatwierdzeniu wyniku, ponowieniu żądania i restarcie. Punktacja jest sprawdzana także z konta gracza i w kwalifikacji finału.
+The Floor sprawdza wszystkie grafiki z manifestu, lokalne zdjęcia, osadzone plansze, zagadki tekstowe, odkrycie nowych zestawów, scalenie kopii oraz dopisanie kategorii do otwartego segmentu. Weryfikuje też rozgrywanie pojedynków powyżej siódmego slotu i punkty po zatwierdzeniu wyniku, ponowieniu żądania i restarcie. Punktacja jest sprawdzana także z konta gracza i w kwalifikacji finału.
 
 POJEDYNKI i SPORT sprawdzają wszystkie główne wyniki, spóźnione i równoległe potwierdzenia, korekty, restarty, oba bonusy i zakłady. Familiada sprawdza uszeregowane odpowiedzi, pulę, udane i nieudane przejęcie, dwa mecze i korektę remisu. Złote gry sprawdzają punkt za wygraną, punkty za indywidualne głosy z kilku drużyn, brak trafień, wypłaty, ponowne dołączenie i korekty bez zmiany sald. Pełny reset weryfikuje wyzerowanie punktów i oddziela scenariusz finału.
 
 Testy sprawdzają końcowe salda 104 i 96 przy stawce 4, 108 i 92 przy stawce 8 oraz 110 i 90 przy zapisanej stawce 10. Weryfikują rezerwę, zachowanie sumy żetonów, dokładny podział z resztą, blokadę przy niedoborze środków, ponowienia i odświeżenia. Baza testowa zawiera także otwartą starszą stawkę 2 i historyczną wypłatę 6 przy stawce 4.
 
 FINAŁ sprawdza sześć pytań, punkt za każde pytanie, punkty i korekty koła, rozstrzygnięcie remisu, jednorazowe rozliczenie, odświeżenie ekranów i zwrot nagrody według pierwotnej listy graczy. Starsze podsumowanie wznawia grę od pytania 5, a zakończony finał zachowuje historyczny wynik. Sesja obserwatora sprawdza nadpisanie hasła, zarezerwowany login, odmowę zapisów, publiczne odpowiedzi, nawigację i wylogowanie.
+
+Test złotych konkurencji otwiera Szczęśliwą szóstkę przed pierwszym wyzwaniem, sprawdza odmowę akcji w nieaktywnym segmencie i trwałość obu wyników po zmianie planszy.

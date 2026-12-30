@@ -2,4 +2,6 @@ Wspólne kontrakty migawki. The Floor podaje czas serwera i gotowość zasobów.
 
 `scoreRevision` identyfikuje aktualny wynik rozliczonego pojedynku POJEDYNKÓW lub głównego wyzwania SPORT. Złote wyniki publikują opcjonalne `firstScoreTeam` i `scoreNumber` po korekcie podstawy punktacji.
 
+`goldChallenge` i `goldSix` mają odrębne fazy i rewizje. Pola rundy i oczekujący numer są częścią stanu serwerowego. Wynik rozliczenia `goldSix` może zawierać `pointsPerHit`. Starszy wynik bez tej wartości liczy 1 punkt za głos.
+
 Runda z zakładami przekazuje stawkę zapisaną przy otwarciu. Publiczny kontrakt sesji rozróżnia obserwatora bez identyfikatora gracza.

@@ -16,6 +16,8 @@ Future expansion: Adding or changing a team ID requires a coordinated database m
 
 Wspólne numery rzymskie segmentów na podstawie identyfikatorów. Dotychczasowe numery V, VI i VIII zachowują swoje przypisania.
 
+Najdzielniejszy zawodnik ma numer IX A, a Szczęśliwa szóstka IX B. Wspólne nazwy są używane w panelu prowadzącego, lobby i widoku obserwatora. `GOLD_SIX_POINTS_PER_HIT` ustala punktację za trafienie w nowym rozliczeniu Szczęśliwej szóstki.
+
 Stałe obejmują zarezerwowany login obserwatora, stawki nowych i historycznych rund oraz polskie opisy zakładów z wypłatą brutto i podziałem na zwrot stawki i zysk.
 
 Limit sześciu pytań finałowych jest wspólny dla serwerowego katalogu, walidacji i prezentacji zasad.

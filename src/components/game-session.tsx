@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CasinoLogo } from "@/components/casino-logo";
 import { AlkoholicyScreen } from "@/components/alkoholicy-screen";
-import { GoldChallengeScreen } from "@/components/gold-challenge-screen";
+import { GoldChallengeScreen, GoldNumberScreen } from "@/components/gold-challenge-screen";
 import { FamiliadaScreen } from "@/components/familiada-screen";
 import { FinaleScreen } from "@/components/finale-screen";
 import { useFloorPreload } from "@/components/floor-preload";
@@ -106,6 +106,7 @@ const segmentScreens = {
   pojedynki: PojedynkiScreen,
   familiada: FamiliadaScreen,
   "gold-challenge": GoldChallengeScreen,
+  "gold-six": GoldNumberScreen,
   alkoholicy: AlkoholicyScreen,
   finale: FinaleScreen,
 } satisfies Record<SegmentId, typeof FloorScreen>;

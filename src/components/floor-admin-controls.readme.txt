@@ -5,3 +5,5 @@ Panel wyboru zwycięzcy informuje o przyznaniu 1 punktu w klasyfikacji ogólnej 
 Plansza pozostaje zamontowana przy zmianie pozycji. Pole odpowiedzi ma stałą wysokość, dzięki czemu dłuższy klucz nie przesuwa przycisków. Przyciski odpowiedzi zachowują fokus w trakcie zapisu.
 
 Przy otwartych zakładach prowadzący widzi rzeczywistą stawkę na bieżącą rundę.
+
+Przycisk „Kontynuuj” po ostatnim zapisanym pojedynku uruchamia przejście do nowej kategorii, jeśli serwer ją odkrył, albo do podsumowania.

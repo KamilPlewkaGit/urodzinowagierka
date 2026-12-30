@@ -17,7 +17,8 @@ const segmentNumerals: Record<SegmentId, string> = {
   melodia: "V",
   pojedynki: "VI",
   familiada: "VIII",
-  "gold-challenge": "IX",
+  "gold-challenge": "IX A",
+  "gold-six": "IX B",
   alkoholicy: "X",
   finale: "XI",
 };
@@ -40,6 +41,9 @@ export const STANDARD_DUEL_BET_STAKE = "4.0000";
 export const FAMILIADA_BET_STAKE = "8.0000";
 export const CHARADES_BET_STAKE = "2.0000";
 export const FINALE_QUESTION_COUNT = 6;
+export const GOLD_CHALLENGE_TITLE = "Najdzielniejszy zawodnik";
+export const GOLD_SIX_TITLE = "Szczęśliwa szóstka";
+export const GOLD_SIX_POINTS_PER_HIT = 5;
 
 export const STANDARD_DUEL_BET_DESCRIPTION = "Każdy gracz spoza pary może obstawić zwycięzcę za 4 żetony. Trafiony zakład daje 8 żetonów wypłaty (4 zwrotu stawki i 4 zysku).";
 export const FAMILIADA_BET_DESCRIPTION = "Każdy gracz spoza pary może obstawić zwycięzcę za 8 żetonów. Trafiony zakład daje 16 żetonów wypłaty (8 zwrotu stawki i 8 zysku).";

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { GoldBoard, GoldNumberGrid, GoldRewardList } from "@/components/gold-challenge-screen";
+import { GoldBoard, GoldNumberBoard, GoldNumberGrid, GoldRewardList } from "@/components/gold-challenge-screen";
 import styles from "@/components/gold-challenge.module.css";
 import { formatPolishChips } from "@/lib/chips";
 import { TEAMS, getTeam } from "@/lib/constants";
@@ -72,7 +72,9 @@ function WinnerPicker({ snapshot, send }: { snapshot: GameSnapshot; send: (comma
   );
 }
 
-export function GoldChallengeAdminControls({ snapshot, disabled, send, error }: { snapshot: GameSnapshot; disabled: boolean; send: (command: Command) => void; error: string }) {
+type ControlsProps = { snapshot: GameSnapshot; disabled: boolean; send: (command: Command) => void; error: string };
+
+export function GoldChallengeAdminControls({ snapshot, disabled, send, error }: ControlsProps) {
   const state = snapshot.goldChallenge;
   const contribution = state.adminContributions;
   const activeRepresentatives = state.representatives.filter((representative) => snapshot.players.some((player) => player.id === representative.id));
@@ -80,8 +82,8 @@ export function GoldChallengeAdminControls({ snapshot, disabled, send, error }: 
   return (
     <section className={styles.wrapper} aria-label="Sterowanie złotym wyzwaniem">
       <GoldBoard state={state} />
-      <fieldset className={styles.panel} disabled={disabled}>
-        <legend>Panel złotego wyzwania</legend>
+      {state.stage !== "result" && <fieldset className={styles.panel} disabled={disabled}>
+        <legend>Panel wyzwania</legend>
         {state.stage === "intro" && <TeamPicker send={send} />}
         {state.stage === "nominations" && (
           <>
@@ -101,17 +103,28 @@ export function GoldChallengeAdminControls({ snapshot, disabled, send, error }: 
           <button className={styles.primary} type="button" disabled={!ready || contribution.shortfalls.length > 0} onClick={() => send({ action: "start" })}>Pobierz wpłaty i rozpocznij wyzwanie</button>
         </>}
         {state.stage === "live" && <WinnerPicker snapshot={snapshot} send={send} />}
-        {state.stage === "result" && <button className={styles.primary} type="button" onClick={() => send({ action: "next-game" })}>Przejdź do gry nr 2</button>}
-        {state.stage.startsWith("six-") && <GoldNumberAdmin key={state.revision} snapshot={snapshot} send={send} />}
-        {state.stage === "completed" && <p>Wynik i wypłaty zostały zapisane.</p>}
-        {error && <p className={styles.error} role="alert">{error}</p>}
-      </fieldset>
+      </fieldset>}
+      {error && <p className={styles.error} role="alert">{error}</p>}
+    </section>
+  );
+}
+
+export function GoldNumberAdminControls({ snapshot, disabled, send, error }: ControlsProps) {
+  const state = snapshot.goldSix;
+  return (
+    <section className={styles.wrapper} aria-label="Sterowanie Szczęśliwą szóstką">
+      <GoldNumberBoard state={state} />
+      {state.stage !== "completed" && <fieldset className={styles.panel} disabled={disabled}>
+        <legend>Panel głosowania</legend>
+        <GoldNumberAdmin key={state.revision} snapshot={snapshot} send={send} />
+      </fieldset>}
+      {error && <p className={styles.error} role="alert">{error}</p>}
     </section>
   );
 }
 
 function GoldNumberAdmin({ snapshot, send }: { snapshot: GameSnapshot; send: (command: Command) => void }) {
-  const { stage, adminNumbers: voting, sixResult } = snapshot.goldChallenge;
+  const { stage, adminNumbers: voting, sixResult } = snapshot.goldSix;
   const [number, setNumber] = useState<number | null>(null);
   const selected = voting?.pendingNumber ?? number;
   const correct = selected ? voting?.counts?.[selected - 1] ?? 0 : 0;

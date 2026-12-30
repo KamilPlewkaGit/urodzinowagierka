@@ -4,8 +4,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { useFloorPreload } from "@/components/floor-preload";
 import { ActiveSegment, useGameSession } from "@/components/game-session";
-import { GOLD_TITLE } from "@/components/gold-challenge-screen";
-import { getSegmentNumber, TEAMS } from "@/lib/constants";
+import { GOLD_CHALLENGE_TITLE, GOLD_SIX_TITLE, getSegmentNumber, TEAMS } from "@/lib/constants";
 import { THE_FLOOR_TITLE } from "@/lib/floor";
 import { MELODIA_TITLE } from "@/lib/melodia";
 import { POJEDYNKI_TITLE } from "@/lib/pojedynki";
@@ -21,7 +20,8 @@ const segmentNames: Record<SegmentId, string> = {
   melodia: MELODIA_TITLE,
   pojedynki: POJEDYNKI_TITLE,
   familiada: "Familiada",
-  "gold-challenge": GOLD_TITLE,
+  "gold-challenge": GOLD_CHALLENGE_TITLE,
+  "gold-six": GOLD_SIX_TITLE,
   alkoholicy: "ALKOHOLICY",
   finale: "Finał",
 };

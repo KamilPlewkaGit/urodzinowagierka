@@ -148,8 +148,8 @@ export function FloorAdminControls({ snapshot, onRefresh }: FloorAdminControlsPr
         </> : null}
 
         {floor.stage === "result" && duel && winnerTeam ? <>
-          <span className="panel-index">POJEDYNEK {duel.sequence + 1}/{floor.duels.length} / WYNIK</span><h2>Wygrywa {winnerTeam.name}.</h2><p>Zakłady zostały rozliczone. Możesz teraz przygotować kolejny pojedynek.</p>
-          <button className="gold-button start-button" onClick={moveToNextDuel} disabled={pending !== null}>{duel.sequence === floor.duels.length - 1 ? "Pokaż podsumowanie segmentu" : "Następny pojedynek"}</button>
+          <span className="panel-index">POJEDYNEK {duel.sequence + 1}/{floor.duels.length} / WYNIK</span><h2>Wygrywa {winnerTeam.name}.</h2><p>Zakłady zostały rozliczone.</p>
+          <button className="gold-button start-button" onClick={moveToNextDuel} disabled={pending !== null}>{duel.sequence === floor.duels.length - 1 ? "Kontynuuj" : "Następny pojedynek"}</button>
         </> : null}
 
         {floor.stage === "results" ? <><span className="panel-index">THE FLOOR / WYNIKI</span><h2>Segment zakończony.</h2><p>Rozegrano wszystkie przygotowane pojedynki drużynowe.</p></> : null}

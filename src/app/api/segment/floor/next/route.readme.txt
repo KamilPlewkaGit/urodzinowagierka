@@ -6,6 +6,6 @@ Important exports, inputs, and outputs: Admin-only bodyless `POST(request)` retu
 
 Dependencies: Next Route Handler APIs, opaque sessions, and `database.ts`.
 
-Backend/database interactions: `moveToNextTheFloorDuel` requires persisted result state and changes only the current sequence/stage; it neither changes balances nor settles bets again.
+Backend/database interactions: `moveToNextTheFloorDuel` requires a settled result. It appends newly discovered categories to the queue and updates the current sequence and stage in the same transaction.
 
 Implementation details: A winner must be confirmed and settlement completed before the administrator can progress.

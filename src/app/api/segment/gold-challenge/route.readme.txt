@@ -1,3 +1,5 @@
 POST przyjmuje rewizję i polecenie. Gracz może nominować lub raz głosować na numer. Pozostałe działania wymagają admina. Kwoty, wybór rundy, opłaty i wypłaty rozstrzyga baza. Aktualna migawka ujawnia wynik po wypłacie.
 
-`correct-winner` i `correct-number` aktualizują podstawę klasyfikacji rozliczonej gry. Drużyna rozliczonego przedstawiciela otrzymuje 1 punkt, a w drugiej grze każdy trafiony głos daje 1 punkt drużynie zapisanej przy stawce.
+Polecenia nominacji, rundy wyzwania i korekty przedstawiciela wymagają aktywnego `gold-challenge` oraz rewizji `goldChallenge`. Polecenia głosowania, jego rozliczenia i korekty numeru wymagają aktywnego `gold-six` oraz rewizji `goldSix`.
+
+`correct-winner` i `correct-number` aktualizują podstawę klasyfikacji rozliczonej konkurencji. Drużyna zwycięskiego przedstawiciela otrzymuje 1 punkt. W Szczęśliwej szóstce drużyna zapisana przy stawce otrzymuje 5 punktów za każdy trafiony głos w nowym rozliczeniu.

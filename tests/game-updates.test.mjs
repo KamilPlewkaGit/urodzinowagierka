@@ -109,7 +109,7 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
   await post("/api/admin/game/reset", observer, undefined, 403);
   await post("/api/admin/game/segment", observer, { segmentId: "the-floor" }, 403);
   await post("/api/admin/players/chips", observer, { playerId: 1, tokens: "500" }, 403);
-  await command("gold-challenge", "goldChallenge", "number-vote", { number: 1 }, { cookie: observer, expected: 403 });
+  await command("gold-challenge", "goldSix", "number-vote", { number: 1 }, { cookie: observer, expected: 403 });
   await command("familiada", "familiada", "buzz", {}, { cookie: observer, expected: 403 });
   const landing = await (await request("/")).text();
   const choices = landing.match(/<fieldset[^>]*class="team-fieldset"[^>]*>(.*?)<\/fieldset>/s)?.[1];
@@ -121,7 +121,7 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
   assert.deepEqual((await status()).teamScores.map(({ teamId }) => teamId), teams);
   await post("/api/game/start", admin);
   assertTeamNames(await (await request("/lobby?widok=zetony", { cookie: playerCookie })).text(), "Punktacja");
-  for (const segmentId of ["solenizant", "the-floor", "sport", "melodia", "pojedynki", "familiada", "gold-challenge", "alkoholicy", "finale"]) {
+  for (const segmentId of ["solenizant", "the-floor", "sport", "melodia", "pojedynki", "familiada", "gold-challenge", "gold-six", "alkoholicy", "finale"]) {
     await setSegment(segmentId);
     assert.equal((await status(observer)).game.activeSegment, segmentId);
     const observerHtml = await (await request("/obserwator", { cookie: observer })).text();
@@ -143,6 +143,14 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith("Politycy")).length, 50);
     assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith("Lokalne miejsca")).length, 49);
     assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith("Loga")).length, 34);
+    const newCategories = [
+      ["o-nich-bylo-glosno-w-2026", "O nich było głośno w 2026"],
+      ["podaj-nazwe-panstwa-na-podstawie-charakterystycznego-budynku-osoby-miejsca-lub-flagi", "Podaj nazwę państwa na podstawie charakterystycznego budynku, osoby, miejsca lub flagi"],
+      ["podaj-nazwe-panstwa-ktorego-stolice-widzisz", "Podaj nazwę państwa, którego stolicę widzisz"],
+    ];
+    for (const [, name] of newCategories) {
+      assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith(name + ",")).length, 30);
+    }
     const logos = JSON.parse(await readFile("public/the floor/loga/logotypy_the_floor_poprawione_id.json", "utf8"));
     assert.equal(logos.count, 34);
     assert.equal(logos.items.length, logos.count);
@@ -156,6 +164,7 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
       }));
     }
     await request("/the%20floor/politycy/politycy_the_floor.json", { status: 404 });
+    await request("/the%20floor/stolice/The_Floor_stolice.json", { status: 404 });
     const arithmetic = JSON.parse(await readFile("public/the floor/działania/The_Floor_DZIALANIA_100_z_obrazami.json", "utf8"));
     assert.equal(arithmetic.items.length, 100);
     for (const item of arithmetic.items) {
@@ -173,7 +182,10 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     await report(admin, host, manifest.urls.length);
     const before = await status();
     await move("floor", "start");
-    assert.deepEqual((await status()).theFloor.duels.map((duel) => duel.categoryId), ["znajome-twarze", "lokalne-miejsca", "loga", "od-tylu", "dzialania", "rebusy", "politycy"]);
+    const originalCategories = ["znajome-twarze", "lokalne-miejsca", "loga", "od-tylu", "dzialania", "rebusy", "politycy"];
+    const categoryIds = [...originalCategories, ...newCategories.map(([id]) => id)];
+    assert.deepEqual((await status()).theFloor.duels.map(({ categoryId }) => categoryId), categoryIds);
+    await fixtureQuery("DELETE FROM the_floor_duels WHERE sequence >= 7");
     await move("floor", "configure", { teamAId: "royal", teamBId: "ruby" });
     assert.equal(units((await status()).theFloor.currentDuel.betStake), 40000n);
     await move("floor", "bet", { targetTeamId: "royal" }, 403, observer);
@@ -258,6 +270,7 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
 
     for (const [categoryId, itemCount] of [["lokalne-miejsca", 49], ["loga", 34]]) {
       await move("floor", "next");
+      assert.deepEqual((await status()).theFloor.duels.map((duel) => duel.categoryId), categoryIds);
       await move("floor", "configure", { teamAId: "royal", teamBId: "ruby" });
       await report(admin, host, manifest.urls.length);
       await report(player.cookie, remote, manifest.urls.length);
@@ -285,6 +298,28 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     await command("finale", "finale", "start");
     await command("finale", "finale", "restart");
     await setSegment("the-floor");
+    for (const [categoryId, promptKind] of [
+      ["od-tylu", "text"], ["dzialania", "text"], ["rebusy", "image"], ["politycy", "image"],
+      ...newCategories.map(([id]) => [id, "image"]),
+    ]) {
+      await move("floor", "next");
+      await move("floor", "configure", { teamAId: "royal", teamBId: "ruby" });
+      await report(admin, host, manifest.urls.length);
+      await report(player.cookie, remote, manifest.urls.length);
+      await move("floor", "start-duel", { deviceId: host });
+      const { content, currentDuel } = (await status()).theFloor;
+      assert.equal(currentDuel.categoryId, categoryId);
+      assert.equal(content.prompt.kind, promptKind);
+      assert.ok(content.adminAnswer);
+      const publicContent = (await status(observer)).theFloor.content;
+      assert.deepEqual(publicContent.prompt, content.prompt);
+      assert.equal(publicContent.adminAnswer, undefined);
+      await fixtureQuery("UPDATE the_floor_duels SET turn_started_at = NOW() - INTERVAL '1 minute' WHERE id = $1", [currentDuel.id]);
+      await move("floor", "timeout");
+      await move("floor", "end", { eventId: currentDuel.id, winnerTeamId: "royal" });
+    }
+    await move("floor", "next");
+    assert.equal((await status()).theFloor.stage, "results");
     await move("floor", "restart");
     const restarted = await status();
     assert.deepEqual(restarted.teamScores, before.teamScores);
@@ -649,9 +684,19 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     await move("melodia", "complete", { songId });
   });
 
-  await t.test("Złoty segment – punkt zwycięzcy, punkt za każdy głos, korekty i wypłaty", async () => {
-    await setSegment("gold-challenge");
+  await t.test("Najdzielniejszy zawodnik i Szczęśliwa szóstka – niezależny postęp, korekty i wypłaty", async () => {
     const gold = (action, payload, options) => command("gold-challenge", "goldChallenge", action, payload, options);
+    const six = (action, payload, options) => command("gold-challenge", "goldSix", action, payload, options);
+    await setSegment("gold-six");
+    const unplayed = await status();
+    assert.equal(unplayed.goldChallenge.stage, "intro");
+    assert.equal(unplayed.goldSix.stage, "six-intro");
+    await gold("teams", { teams }, { expected: 409 });
+    await six("number-open");
+    const voting = (await status()).goldSix;
+    await setSegment("gold-challenge");
+    const bettor = roster.emerald[0];
+    await six("number-vote", { number: 1 }, { cookie: bettor.cookie, expected: 409 });
     await gold("teams", { teams });
     for (const team of teams) {
       await gold("nominate", { playerId: roster[team][0].id }, { cookie: roster[team][1].cookie });
@@ -676,56 +721,57 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     const correctedFirst = await status();
     assertPointChanges(before, correctedFirst, { ruby: 1 });
     assert.deepEqual(correctedFirst.players, first.players);
-    await gold("complete", {}, { expected: 409 });
-    await gold("next-game");
-    await gold("number-open");
-    const bettor = roster.emerald[0];
-    await gold("number-vote", { number: 1 }, { cookie: bettor.cookie });
-    await gold("number-vote", { number: 2 }, { cookie: bettor.cookie, expected: 409 });
-    assert.equal((await status()).goldChallenge.adminNumbers.counts, undefined);
-    await gold("number-close");
-    await gold("number-confirm", { number: 6 });
+    assert.deepEqual(correctedFirst.goldSix, voting);
+    await setSegment("gold-six");
+    await six("number-vote", { number: 1 }, { cookie: bettor.cookie });
+    await six("number-vote", { number: 2 }, { cookie: bettor.cookie, expected: 409 });
+    assert.equal((await status()).goldSix.adminNumbers.counts, undefined);
+    await six("number-close");
+    await six("number-confirm", { number: 6 });
     assertPointChanges(correctedFirst, await status());
-    const publicState = (await status(bettor.cookie)).goldChallenge;
+    const publicState = (await status(bettor.cookie)).goldSix;
     assert.equal(publicState.adminNumbers, undefined);
     assert.equal(publicState.sixPendingNumber, undefined);
-    await gold("number-settle");
-    assert.ok((await status()).goldChallenge.sixResult.void);
+    await six("number-settle");
+    assert.ok((await status()).goldSix.sixResult.void);
     assert.equal(total(await status()), total(before));
     assertPointChanges(correctedFirst, await status());
-    await gold("correct-number", { number: 1 });
-    assertPointChanges(correctedFirst, await status(), { emerald: 1 });
+    await six("correct-number", { number: 1 });
+    assertPointChanges(correctedFirst, await status(), { emerald: 5 });
     assert.deepEqual((await status()).players, first.players);
-    await gold("number-restart");
+    await six("number-restart");
     assertPointChanges(correctedFirst, await status());
-    for (const [index, player] of roster.emerald.entries()) await gold("number-vote", { number: index < 3 ? 4 : 1 }, { cookie: player.cookie });
-    await gold("number-vote", { number: 4 }, { cookie: roster.ruby[0].cookie });
-    await gold("number-close");
-    await gold("number-vote", { number: 4 }, { cookie: roster.onyx[0].cookie, expected: 409 });
-    await gold("number-confirm", { number: 4 });
+    for (const [index, player] of roster.emerald.entries()) await six("number-vote", { number: index < 3 ? 4 : 1 }, { cookie: player.cookie });
+    await six("number-vote", { number: 4 }, { cookie: roster.ruby[0].cookie });
+    await six("number-vote", { number: 1 }, { cookie: roster.onyx[0].cookie });
+    await six("number-close");
+    await six("number-vote", { number: 4 }, { cookie: roster.onyx[1].cookie, expected: 409 });
+    await six("number-confirm", { number: 4 });
     const pending = await status();
     assertPointChanges(correctedFirst, pending);
-    await gold("number-settle", {}, { revision: pending.goldChallenge.revision });
+    await six("number-settle", {}, { revision: pending.goldSix.revision });
     const after = await status();
-    assertPointChanges(correctedFirst, after, { emerald: 3, ruby: 1 });
+    assertPointChanges(correctedFirst, after, { emerald: 15, ruby: 5 });
     assert.equal(total(after), total(before));
-    assert.equal(after.goldChallenge.sixResult.correct, 4);
-    assert.equal(after.goldChallenge.sixResult.incorrect, 2);
-    assert.equal(balance(after, bettor) - balance(first, bettor), 50000n);
-    assert.equal(balance(after, roster.ruby[0]) - balance(first, roster.ruby[0]), 50000n);
+    assert.equal(after.goldSix.sixResult.correct, 4);
+    assert.equal(after.goldSix.sixResult.incorrect, 3);
+    assert.equal(balance(after, bettor) - balance(first, bettor), 75000n);
+    assert.equal(balance(after, roster.ruby[0]) - balance(first, roster.ruby[0]), 75000n);
     assert.equal(balance(after, roster.emerald[4]) - balance(first, roster.emerald[4]), -100000n);
-    await gold("number-settle", {}, { revision: pending.goldChallenge.revision, expected: 409 });
-    await gold("complete");
-    await setSegment("sport");
+    await six("number-settle", {}, { revision: pending.goldSix.revision, expected: 409 });
+    await six("complete");
     await setSegment("gold-challenge");
+    assert.deepEqual((await status()).goldChallenge, correctedFirst.goldChallenge);
+    await setSegment("gold-six");
+    assert.equal((await status()).goldSix.stage, "completed");
     const rejoined = cookieOf(await post("/api/auth/register", undefined, { nickname: bettor.nickname, teamId: bettor.teamId }));
     assert.deepEqual((await status(rejoined)).teamScores, after.teamScores);
     assert.deepEqual((await status(roster.ruby[0].cookie)).teamScores, after.teamScores);
-    await gold("correct-number", { number: 1 });
+    await six("correct-number", { number: 1 });
     const correctedNumber = await status(rejoined);
-    assertPointChanges(correctedFirst, correctedNumber, { emerald: 2 });
+    assertPointChanges(correctedFirst, correctedNumber, { emerald: 10, onyx: 5 });
     assert.deepEqual(correctedNumber.players, after.players);
-    await gold("correct-number", { number: 6 });
+    await six("correct-number", { number: 6 });
     assertPointChanges(correctedFirst, await status());
     assert.deepEqual((await status()).players, after.players);
   });
@@ -733,6 +779,8 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
   await t.test("Pełny reset usuwa punkty i pozwala rozpocząć niezależną grę", async () => {
     await post("/api/admin/game/reset", admin);
     const reset = await status();
+    assert.equal(reset.goldChallenge.stage, "intro");
+    assert.equal(reset.goldSix.stage, "six-intro");
     assert.ok(reset.teamScores.every((team) => team.points === 0));
     assert.ok(reset.players.every((player) => units(player.tokens) === 1000000n));
     await post("/api/game/start", admin);
