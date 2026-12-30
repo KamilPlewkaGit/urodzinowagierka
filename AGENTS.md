@@ -17,6 +17,7 @@ Security rules:
 - Do not expose `DATABASE_URL`, `SESSION_SECRET`, `ADMIN_PASSWORD_HASH`, raw database errors, or sensitive server modules to client components.
 - Require a verified server-side admin session for every admin-only action.
 - Do not accept balances or game-state changes from the browser.
+- Keep the organizer’s canonical 1 z 10 bank at `public/1z10/1_z_10_pytania_104.json`. Read it on the server, keep the direct URL covered by Proxy, and test that players and observers never receive unrevealed answers through game snapshots. Preserve source IDs and record factual review notes separately.
 
 Documentation is a functional requirement, not optional cleanup. Keep it concise, accurate, and useful for context retrieval.
 

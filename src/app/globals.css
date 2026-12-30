@@ -156,6 +156,12 @@ em { color: var(--gold-light); font-weight: inherit; }
 }
 .floor-admin-prompt-frame .floor-text-prompt strong { font-size: clamp(1rem, calc(135cqw / var(--floor-prompt-length)), 5rem); }
 .floor-prompt-status { color: #e5c98d; }
+.floor-stage .floor-public-answer {
+  block-size: 3rem;
+  margin-block: 0;
+  overflow: auto;
+  color: var(--gold-light);
+}
 .floor-admin-panel > .floor-admin-answer {
   block-size: 3.5em;
   overflow: auto;

@@ -31,3 +31,5 @@ Migawka The Floor zawiera czas serwera, pytanie i tylko uprawniony klucz. Punkta
 Zalogowany obserwator otrzymuje projekcję publiczną bez kluczy, podglądów administratora i własnych zakładów.
 
 Odczyt widowni z parametrem widok=obserwator wymaga sesji observer także wtedy, gdy inna karta zmieni współdzielone ciasteczko.
+
+Migawka quizu pokazuje stanowiska, szanse, zegary, opublikowane pytania, wynik i wyłącznie własny zakład. Dane prowadzącego dotyczą bieżącego klucza. Katalog wyboru The Floor jest przeznaczony dla prowadzącego.

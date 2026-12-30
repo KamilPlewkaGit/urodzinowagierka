@@ -1,0 +1,1 @@
+Wspólne polskie oznaczenie quizu i kontrakty plansz. Definiuje stałe dziesięciu stanowisk, pięciu szans, limitu 40 pytań finału i odczytu co sekundę. Typ migawki zawiera odpowiedź wyłącznie w polu ujawnionym lub części prowadzącego.

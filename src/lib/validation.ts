@@ -47,7 +47,7 @@ export const adminChipAdjustmentSchema = z.object({
 
 export const adminPlayerRemovalSchema = z.object({ playerId: playerIdSchema });
 
-export const activeSegmentSchema = z.object({ segmentId: z.enum(["solenizant", "the-floor", "sport", "melodia", "pojedynki", "familiada", "gold-challenge", "gold-six", "alkoholicy", "finale"]) });
+export const activeSegmentSchema = z.object({ segmentId: z.enum(["solenizant", "the-floor", "sport", "melodia", "pojedynki", "familiada", "gold-challenge", "gold-six", "alkoholicy", "one-z-ten", "finale"]) });
 
 export const alkoholicyActionSchema = z.object({
   revision: z.uuid(),
@@ -107,6 +107,8 @@ export const familiadaActionSchema = z.object({
 export type FamiliadaAction = z.infer<typeof familiadaActionSchema>;
 
 export const theFloorDuelConfigurationSchema = z.object({
+  eventId: playerIdNumberSchema,
+  categoryId: z.string().trim().min(1).max(512),
   teamAId: teamIdSchema,
   teamBId: teamIdSchema,
 }).refine((value) => value.teamAId !== value.teamBId, "W pojedynku muszą wystąpić dwie różne drużyny.");
@@ -114,7 +116,10 @@ export const theFloorDuelConfigurationSchema = z.object({
 export const theFloorBetSchema = z.object({ targetTeamId: teamIdSchema });
 
 export const theFloorWinnerSchema = z.object({ eventId: playerIdNumberSchema, winnerTeamId: teamIdSchema });
-export const theFloorAdvanceSchema = z.object({ action: z.enum(["correct", "pass"]) });
+export const theFloorAdvanceSchema = z.union([
+  z.object({ action: z.enum(["correct", "pass"]) }),
+  z.object({ action: z.literal("reveal"), eventId: playerIdNumberSchema, itemIndex: z.number().int().min(0).max(32767) }),
+]);
 
 export const pojedynkiDuelConfigurationSchema = z.object({
   teamAId: teamIdSchema,

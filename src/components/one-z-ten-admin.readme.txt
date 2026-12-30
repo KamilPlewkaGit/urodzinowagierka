@@ -1,0 +1,1 @@
+Konsola prowadzącego obsadza dziesięć stanowisk, zarządza zakładami, zegarami, nominacjami, przyciskami, oceną, cofnięciem oceny, ujawnieniem i rozliczeniem. Przegląd banku pobiera klucz przez uprawniony GET. Zatwierdzony import dopisuje dodatkowe pytania do trwałej kolejki gry.

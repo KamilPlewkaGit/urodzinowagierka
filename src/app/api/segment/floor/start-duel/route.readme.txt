@@ -1,1 +1,3 @@
 POST wymaga zweryfikowanej sesji prowadzącego i UUID aktualnej karty. Baza sprawdza obecność oraz gotowość urządzenia prowadzącego i wszystkich obecnych urządzeń graczy. Zamknięcie zakładów i start zegara następują razem.
+
+Weryfikacja gotowości używa manifestu zatwierdzonego zestawu. Nieprawidłowa lub zmieniona kategoria blokuje rozpoczęcie i pozostawia zakłady w bieżącym stanie.

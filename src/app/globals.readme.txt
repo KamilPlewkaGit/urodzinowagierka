@@ -23,3 +23,5 @@ Karty The Floor współdzielą dwa liczniki i wyróżniają aktywną drużynę z
 Rama The Floor sama rezerwuje wymiary w widoku gracza i prowadzącego. Obraz, tekst i komunikaty wypełniają ramę bez zmiany jej wysokości.
 
 W trybie widowni wskaźnik deweloperski Next jest ukryty.
+
+Publiczna odpowiedź The Floor ma stałą wysokość pod ramą. Ujawnienie i zmiana karty zachowują położenie planszy.

@@ -21,3 +21,5 @@ Najdzielniejszy zawodnik ma numer IX A, a Szczęśliwa szóstka IX B. Wspólne n
 Stałe obejmują zarezerwowany login obserwatora, stawki nowych i historycznych rund oraz polskie opisy zakładów z wypłatą brutto i podziałem na zwrot stawki i zysk.
 
 Limit sześciu pytań finałowych jest wspólny dla serwerowego katalogu, walidacji i prezentacji zasad.
+
+Numer VII należy do 1 z 10. Pozostałe oznaczenia zachowują dotychczasowe przypisania, w tym FINAŁ pod numerem XI.

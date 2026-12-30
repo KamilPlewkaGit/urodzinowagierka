@@ -5,3 +5,5 @@ Potwierdzenia wyników The Floor, POJEDYNKÓW i SPORT, w tym bonusów SPORT, wym
 Rejestracja rezerwuje pseudonimy admin i obserwator bez względu na wielkość liter. Logowanie obu kont używa schematu hasła.
 
 Nawigacja przyjmuje `gold-challenge` dla Najdzielniejszego zawodnika i `gold-six` dla Szczęśliwej szóstki. Wspólny schemat przyjmuje polecenia nominacji i głosowania z rewizją właściwej konkurencji. Każdy segment otwiera się przez nawigację.
+
+Nawigacja przyjmuje one-z-ten. Konfiguracja pojedynku The Floor wymaga dwóch drużyn, ID bieżącego pojedynku i wyraźnie wskazanego ID kategorii. Odsłonięcie wymaga ID pojedynku oraz bieżącej pozycji karty.

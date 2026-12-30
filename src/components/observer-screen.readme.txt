@@ -1,3 +1,5 @@
 Polska plansza /obserwator utrzymuje jedno odpytywanie stanu i zmienia aktywny segment za prowadzącym. Współdzieli publiczne plansze wszystkich segmentów, pokazuje klasyfikację i wyróżnia potwierdzoną wygraną. Obsługuje pełny ekran, utratę połączenia i wylogowanie. The Floor używa wspólnego odczytu zasobów bez obecności w grze.
 
 Najdzielniejszy zawodnik i Szczęśliwa szóstka mają osobne nagłówki. W Szczęśliwej szóstce plansza ogłasza trafiony numer.
+
+Obserwator 1 z 10 ogląda dziesięć stanowisk, aktywnego zawodnika, finał i zwycięzcę. Klasyfikacja wyróżnia jego drużynę. W The Floor odczyt grafik jest ograniczony do wybranej kategorii.

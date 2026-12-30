@@ -1,0 +1,1 @@
+GET z sesją prowadzącego filtruje kanoniczny bank według dokładnego id, kategorii, treści, odpowiedzi i uwag. POST wymaga rewizji i waliduje polecenie. Gracze mogą wyłącznie obstawiać z podaniem ID wystąpienia lub naciskać przycisk z podaniem ID okna. Prowadzący zarządza stanem przez database.ts. Odpowiedzi używają Cache-Control private, no-store w odczycie banku.

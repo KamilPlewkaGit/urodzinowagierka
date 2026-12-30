@@ -9,6 +9,9 @@ import { MelodiaAdminControls } from "@/components/melodia-admin-controls";
 import { PojedynkiAdminControls } from "@/components/pojedynki-admin-controls";
 import { FamiliadaAdminControls } from "@/components/familiada-admin-controls";
 import { familiadaPhaseLabel } from "@/components/familiada-screen";
+import { OneZTenAdmin } from "@/components/one-z-ten-admin";
+import { quizStageLabel } from "@/components/one-z-ten-screen";
+import { QUIZ_POLL_INTERVAL_MS, QUIZ_TITLE } from "@/lib/one-z-ten-types";
 import { FinaleAdminControls } from "@/components/finale-admin-controls";
 import { finaleStageLabel } from "@/components/finale-screen";
 import { AlkoholicyAdminControls } from "@/components/alkoholicy-admin-controls";
@@ -26,7 +29,7 @@ import type { AlkoholicyAction, FinaleCommand, GoldAction } from "@/lib/validati
 
 type ApiError = { error?: string };
 
-const AVAILABLE_SEGMENTS = [{ id: "solenizant", name: "Solenizant" }, { id: "the-floor", name: "The Floor" }, { id: "sport", name: "Sport" }, { id: "melodia", name: "Jaka to melodia?" }, { id: "pojedynki", name: "Pojedynki" }, { id: "familiada", name: "Familiada" }, { id: "gold-challenge", name: GOLD_CHALLENGE_TITLE }, { id: "gold-six", name: GOLD_SIX_TITLE }, { id: "alkoholicy", name: "ALKOHOLICY" }, { id: "finale", name: "FINAŁ" }] as const;
+const AVAILABLE_SEGMENTS = [{ id: "solenizant", name: "Solenizant" }, { id: "the-floor", name: "The Floor" }, { id: "sport", name: "Sport" }, { id: "melodia", name: "Jaka to melodia?" }, { id: "pojedynki", name: "Pojedynki" }, { id: "one-z-ten", name: QUIZ_TITLE }, { id: "familiada", name: "Familiada" }, { id: "gold-challenge", name: GOLD_CHALLENGE_TITLE }, { id: "gold-six", name: GOLD_SIX_TITLE }, { id: "alkoholicy", name: "ALKOHOLICY" }, { id: "finale", name: "FINAŁ" }] as const;
 
 interface AdminDashboardProps {
   initialSnapshot: GameSnapshot;
@@ -65,7 +68,8 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
     }
   }, [router]);
 
-  const intervalMs = snapshot.game.activeSegment === "the-floor" ? THE_FLOOR_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+  const intervalMs = snapshot.game.activeSegment === "the-floor" ? THE_FLOOR_POLL_INTERVAL_MS
+    : snapshot.game.activeSegment === "one-z-ten" ? QUIZ_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
   useEffect(() => {
     let reading = false;
     const interval = window.setInterval(async () => {
@@ -288,12 +292,13 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
           : snapshot.pojedynki.stage === "live" ? "Pojedynek trwa"
             : snapshot.pojedynki.stage === "result" ? "Wynik pojedynku"
               : "Segment zakończony";
+  const quizActive = activeSegment === "one-z-ten" && isStarted;
   const finaleActive = activeSegment === "finale" && isStarted;
   const alkoholicyActive = activeSegment === "alkoholicy" && isStarted;
   const goldActive = activeSegment === "gold-challenge" && isStarted;
   const goldSixActive = activeSegment === "gold-six" && isStarted;
-  const statusLabel = finaleActive ? finaleStageLabel[snapshot.finale.stage] : alkoholicyActive ? alkoholicyStageLabel[snapshot.alkoholicy.stage] : goldActive ? goldStageLabel[snapshot.goldChallenge.stage] : goldSixActive ? goldStageLabel[snapshot.goldSix.stage] : activeSegment === "the-floor" ? floorStatusLabel : activeSegment === "sport" ? sportStatusLabel : activeSegment === "melodia" ? melodiaStatusLabel : activeSegment === "pojedynki" ? pojedynkiStatusLabel : activeSegment === "familiada" && isStarted ? familiadaPhaseLabel[snapshot.familiada.stage] : solenizantStatusLabel;
-  const restartUnavailable = (activeSegment === "finale" && snapshot.finale.stage === "intro")
+  const statusLabel = quizActive ? quizStageLabel[snapshot.quiz.stage] : finaleActive ? finaleStageLabel[snapshot.finale.stage] : alkoholicyActive ? alkoholicyStageLabel[snapshot.alkoholicy.stage] : goldActive ? goldStageLabel[snapshot.goldChallenge.stage] : goldSixActive ? goldStageLabel[snapshot.goldSix.stage] : activeSegment === "the-floor" ? floorStatusLabel : activeSegment === "sport" ? sportStatusLabel : activeSegment === "melodia" ? melodiaStatusLabel : activeSegment === "pojedynki" ? pojedynkiStatusLabel : activeSegment === "familiada" && isStarted ? familiadaPhaseLabel[snapshot.familiada.stage] : solenizantStatusLabel;
+  const restartUnavailable = quizActive || (activeSegment === "finale" && snapshot.finale.stage === "intro")
     || (activeSegment === "alkoholicy" && snapshot.alkoholicy.stage === "intro")
     || activeSegment === "gold-six"
     || (activeSegment === "gold-challenge" && (snapshot.goldChallenge.stage === "intro" || Boolean(snapshot.goldChallenge.reward)));
@@ -366,6 +371,8 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
               <p>Pełne sterowanie czterema pojedynkami, zakładami i wynikami znajduje się poniżej.</p>
             </>
           ) : null}
+
+          {quizActive && <><span className="panel-index">SEGMENT VII</span><h2>{QUIZ_TITLE}</h2><p>Dziesięciu zawodników, trzy etapy, po pięć szans na starcie.</p></>}
 
           {isStarted && activeSegment === "familiada" && (
             <>
@@ -476,6 +483,7 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
       {isStarted && activeSegment === "melodia" ? <MelodiaAdminControls snapshot={snapshot} onRefresh={refresh} /> : null}
       {isStarted && activeSegment === "pojedynki" ? <PojedynkiAdminControls snapshot={snapshot} onRefresh={refresh} /> : null}
       {isStarted && activeSegment === "familiada" ? <FamiliadaAdminControls snapshot={snapshot} onRefresh={refresh} /> : null}
+      {quizActive && <OneZTenAdmin snapshot={snapshot} refresh={refresh} />}
       {finaleActive && <FinaleAdminControls finale={snapshot.finale} disabled={pendingAction !== null} send={sendFinale} error={error} />}
       {alkoholicyActive && <AlkoholicyAdminControls snapshot={snapshot} disabled={pendingAction !== null} send={sendAlkoholicy} error={error} />}
       {goldActive && <GoldChallengeAdminControls snapshot={snapshot} disabled={pendingAction !== null} send={sendGold} error={error} />}
@@ -521,7 +529,7 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
             {activeSegment === "melodia" ? (
               <div><dt>Rozliczenie żetonów</dt><dd>{snapshot.melodia.settledAt ? "Zatwierdzone" : "Po piątej piosence"}</dd></div>
             ) : (
-              <div><dt>Zakłady</dt><dd>{activeSegment === "alkoholicy" ? "Przed Kalamburami i pojedynkiem" : activeSegment === "familiada" ? "Przed każdym meczem" : activeSegment === "the-floor" || activeSegment === "sport" || activeSegment === "pojedynki" ? "Zależne od pojedynku" : "Brak w tym segmencie"}</dd></div>
+              <div><dt>Zakłady</dt><dd>{activeSegment === "alkoholicy" ? "Przed Kalamburami i pojedynkiem" : activeSegment === "familiada" ? "Przed każdym meczem" : quizActive ? "Przed etapem I" : activeSegment === "the-floor" || activeSegment === "sport" || activeSegment === "pojedynki" ? "Zależne od pojedynku" : "Brak w tym segmencie"}</dd></div>
             )}
           </dl>
         </article>
@@ -530,7 +538,7 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
       <section className="score-section">
         <div className="section-heading">
           <h2>Punkty drużyn</h2>
-          <span className="poll-note">Odświeżanie co 4 sekundy</span>
+          <span className="poll-note">{intervalMs === POLL_INTERVAL_MS ? "Odświeżanie co 4 sekundy" : "Odświeżanie co sekundę"}</span>
         </div>
         <div className="score-grid">
           {TEAMS.map((team) => (
@@ -547,7 +555,7 @@ export function AdminDashboard({ initialSnapshot }: AdminDashboardProps) {
       <section className="admin-roster">
         <div className="section-heading">
           <div><span className="eyebrow">Skład stołu</span><h2>Gracze w drużynach</h2></div>
-          <span className="poll-note">Odświeżanie co 4 sekundy</span>
+          <span className="poll-note">{intervalMs === POLL_INTERVAL_MS ? "Odświeżanie co 4 sekundy" : "Odświeżanie co sekundę"}</span>
         </div>
         <div className="admin-team-list">
           {TEAMS.map((team) => {

@@ -15,3 +15,5 @@ Selektor przypisuje osobne plansze do `gold-challenge` i `gold-six`. Nominacje i
 Odczyt migawki przyspiesza podczas The Floor do jednej sekundy i pozostaje czterosekundowy w innych segmentach. Podgląd prowadzącego także dekoduje materiały The Floor.
 
 Widok obserwatora korzysta z tego samego harmonogramu odczytu i jawnej roli observer w selektorze plansz. Nie przekazuje identyfikatora zawodnika.
+
+Selektor montuje publiczną planszę segmentu VII. Podczas niego odczyt odbywa się co sekundę. Podgląd prowadzącego The Floor dekoduje aktualny zestaw w trybie odczytu.

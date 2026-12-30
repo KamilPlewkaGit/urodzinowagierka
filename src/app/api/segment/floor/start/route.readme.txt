@@ -1,13 +1,1 @@
-File: `src/app/api/segment/floor/start/route.ts`
-
-Purpose and responsibilities: Starts The Floor by seeding available JSON category slots and opening the first team-selection stage.
-
-Important exports, inputs, and outputs: Admin-only bodyless `POST(request)` returns `{ ok: true }` or Polish errors.
-
-Dependencies: Next Route Handler APIs, opaque sessions, and `database.ts`.
-
-Backend/database interactions: Verifies the session and calls `startTheFloorSegment`, which inserts category slots idempotently and moves the persisted state from `intro` to `setup`.
-
-Implementation details: The server returns a Polish conflict when no usable decks are available. It accepts no browser-defined categories, teams, or player data.
-
-Otwarcie przygotowań zapisuje po jednym slocie na odkrytą kategorię. Gotowość urządzeń jest sprawdzana przed faktycznym uruchomieniem pojedynku.
+Tryb prowadzącego otwiera przygotowania i tworzy puste stanowiska według liczby dostępnych zestawów. Każde stanowisko wymaga osobnego, jawnego wyboru drużyn i kategorii. Bez poprawnych zestawów trasa zwraca polski konflikt.

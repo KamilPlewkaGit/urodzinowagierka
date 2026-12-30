@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { advanceTheFloorDuel } from "@/lib/database";
+import { advanceTheFloorDuel, revealTheFloorAnswer } from "@/lib/database";
 import { getRequestSession } from "@/lib/session";
 import { theFloorAdvanceSchema } from "@/lib/validation";
 
@@ -14,7 +14,9 @@ export async function POST(request: NextRequest) {
   const parsed = theFloorAdvanceSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Nieprawidłowa akcja pojedynku." }, { status: 400 });
   try {
-    if (!(await advanceTheFloorDuel(parsed.data.action))) return NextResponse.json({ error: "Pojedynek nie jest aktywny." }, { status: 409 });
+    const action = parsed.data;
+    const saved = "eventId" in action ? await revealTheFloorAnswer(action.eventId, action.itemIndex) : await advanceTheFloorDuel(action.action);
+    if (!saved) return NextResponse.json({ error: "Pojedynek nie jest aktywny." }, { status: 409 });
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Nie udało się przesunąć pojedynku The Floor", error);

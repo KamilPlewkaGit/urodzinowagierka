@@ -27,6 +27,7 @@ const segmentNames = {
   sport: SPORT_TITLE,
   melodia: MELODIA_TITLE,
   pojedynki: POJEDYNKI_TITLE,
+  "one-z-ten": "1 z 10 – podsumowanie 2026 roku",
   familiada: "Familiada",
   "gold-challenge": GOLD_CHALLENGE_TITLE,
   "gold-six": GOLD_SIX_TITLE,
@@ -141,10 +142,10 @@ export function LobbyClient({ playerId, initialSnapshot }: { playerId: number; i
   const player = snapshot.players.find((candidate) => candidate.id === playerId);
   const started = snapshot.game.status === "started";
   const floorActive = started && snapshot.game.activeSegment === "the-floor" && snapshot.theFloor.stage !== "results";
-  const preload = useFloorPreload(floorActive);
+  const preload = useFloorPreload(floorActive && snapshot.theFloor.preloadVersion !== null, false, { version: snapshot.theFloor.preloadVersion });
   const requestedView = searchParams.get("widok");
   const currentView = playerViews.find((view) => view.id === requestedView)?.id ?? (started ? "segment" : "lobby");
-  const showFloorProgress = floorActive && (currentView !== "segment" || snapshot.theFloor.stage !== "live");
+  const showFloorProgress = floorActive && snapshot.theFloor.preloadVersion !== null && (currentView !== "segment" || snapshot.theFloor.stage !== "live");
 
   if (!player) return null;
 

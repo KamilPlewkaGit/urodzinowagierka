@@ -1,7 +1,9 @@
+import type { QuizSnapshot } from "@/lib/one-z-ten-types";
+
 export type TeamId = "royal" | "ruby" | "emerald" | "onyx";
 
 export type GameStatus = "waiting" | "started";
-export type SegmentId = "solenizant" | "the-floor" | "sport" | "melodia" | "pojedynki" | "familiada" | "gold-challenge" | "gold-six" | "alkoholicy" | "finale";
+export type SegmentId = "solenizant" | "the-floor" | "sport" | "melodia" | "pojedynki" | "familiada" | "gold-challenge" | "gold-six" | "alkoholicy" | "one-z-ten" | "finale";
 export type SolenizantStage = "intro" | "question" | "scoring" | "results";
 export type TheFloorStage = "intro" | "setup" | "betting" | "live" | "result" | "results";
 export type TheFloorDuelStage = "pending" | "betting" | "live" | "result";
@@ -52,6 +54,7 @@ export interface TheFloorDuel {
   id: number;
   sequence: number;
   categoryId: string;
+  categoryVersion: string | null;
   stage: TheFloorDuelStage;
   teamAId: TeamId | null;
   teamBId: TeamId | null;
@@ -82,6 +85,19 @@ export interface TheFloorContent {
   categoryError: string | null;
   prompt: TheFloorPrompt | null;
   adminAnswer?: string | null;
+  revealedAnswer?: string | null;
+}
+
+export interface TheFloorCategory {
+  id: string;
+  name: string;
+  instructions: string;
+  itemCount: number;
+  type: "text" | "image" | "mixed";
+  readiness: "blocked" | "partial" | "ready";
+  hasRemote: boolean;
+  warnings: string[];
+  version: string;
 }
 
 export interface TheFloorPreloadManifest {
@@ -103,6 +119,8 @@ export interface TheFloorState {
   serverTime: number;
   content: TheFloorContent | null;
   catalogErrors?: string[];
+  categories?: TheFloorCategory[];
+  preloadVersion: string | null;
   stage: TheFloorStage;
   currentDuel: TheFloorDuel | null;
   duels: TheFloorDuel[];
@@ -366,6 +384,7 @@ export interface GameSnapshot {
   goldChallenge: GoldSnapshot;
   goldSix: GoldNumberSnapshot;
   finale: FinaleSnapshot;
+  quiz: QuizSnapshot;
 }
 
 export type Session =

@@ -1,0 +1,210 @@
+"use client";
+
+import { useState } from "react";
+
+import { QuizBoard } from "@/components/one-z-ten-screen";
+import { useSegmentCommand } from "@/components/segment-command";
+import { getTeam } from "@/lib/constants";
+import type { GameSnapshot } from "@/lib/types";
+import { QUIZ_CONTESTANTS, QUIZ_FINAL_LIMIT, QUIZ_LIVES, type QuizQuestion } from "@/lib/one-z-ten-types";
+import type { QuizCommand } from "@/lib/one-z-ten-validation";
+import styles from "@/components/one-z-ten.module.css";
+
+const endpoint = "/api/segment/one-z-ten";
+type ReviewBank = {
+  count: number;
+  categories: string[];
+  path: string;
+  items: (QuizQuestion & { review: { message: string; source?: string } | null })[];
+};
+
+function BankReview() {
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const [flagged, setFlagged] = useState(false);
+  const [bank, setBank] = useState<ReviewBank | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function load() {
+    setPending(true);
+    setError("");
+    try {
+      const params = new URLSearchParams({ q: search, category });
+      if (flagged) params.set("review", "1");
+      const response = await fetch(endpoint + "?" + params, { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) { setError(payload.error ?? "Nie udało się odczytać banku pytań."); return; }
+      setBank(payload);
+    } catch {
+      setError("Nie udało się odczytać banku pytań.");
+    } finally { setPending(false); }
+  }
+
+  return <details className={styles.tools} onToggle={(event) => {
+    if (event.currentTarget.open && !bank && !pending && !error) void load();
+  }}>
+    <summary>Przejrzyj bank i klucz organizatora</summary>
+    <p>Sprawdź treści przed użyciem. Wyniki wyszukiwania zachowują brzmienie i odpowiedzi z pliku organizatora.</p>
+    <form className={styles.filters} onSubmit={(event) => { event.preventDefault(); void load(); }}>
+      <label className="field-label">ID, pytanie lub odpowiedź
+        <input className="text-input" maxLength={250} value={search} onChange={(event) => setSearch(event.target.value)} />
+      </label>
+      <label className="field-label">Kategoria
+        <select className="text-input" value={category} onChange={(event) => setCategory(event.target.value)}>
+          <option value="">Wszystkie kategorie</option>
+          {bank?.categories.map((name) => <option key={name}>{name}</option>)}
+        </select>
+      </label>
+      <label><input type="checkbox" checked={flagged} onChange={(event) => setFlagged(event.target.checked)} /> Tylko pytania oznaczone do sprawdzenia</label>
+      <button className="secondary-button" disabled={pending} type="submit">Szukaj w banku</button>
+    </form>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {bank && <>
+      <p>{bank.items.length} z {bank.count} pytań · <code>{bank.path}</code></p>
+      <ol className={styles.bank}>
+        {bank.items.map((row) => <li key={row.id}><small>ID {row.id} · {row.category}</small>
+          <strong>{row.question}</strong><p>{row.answer}</p>
+          {row.notes?.map((note) => <p key={note}>{note}</p>)}
+          {row.review && <p className={styles.warning}>{row.review.message} {row.review.source &&
+            <a href={row.review.source} target="_blank" rel="noreferrer">Otwórz źródło</a>}</p>}
+        </li>)}
+      </ol>
+    </>}
+  </details>;
+}
+
+export function OneZTenAdmin({ snapshot, refresh }: { snapshot: GameSnapshot; refresh: () => Promise<void> }) {
+  const quiz = snapshot.quiz;
+  const admin = quiz.admin;
+  const { send: submit, pending, error } = useSegmentCommand<QuizCommand>(endpoint, quiz.revision, refresh);
+  const [slots, setSlots] = useState<number[]>(() => Array<number>(QUIZ_CONTESTANTS).fill(0));
+  const [extra, setExtra] = useState("");
+  const [importError, setImportError] = useState("");
+  const [winner, setWinner] = useState<number | null>(null);
+  if (!admin) return null;
+  const active = ["first", "second", "third"].includes(quiz.stage);
+  const canLoad = ["ready", "betting", "closed", "first", "second", "third"].includes(quiz.stage);
+  const chosenTeams = new Set(snapshot.players.filter(({ id }) => slots.includes(id)).map(({ teamId }) => teamId));
+  const player = (id: number) => quiz.contestants.find((contestant) => contestant.id === id);
+  const button = (label: string, command: QuizCommand, { primary = false, disabled = false, confirm }: {
+    primary?: boolean; disabled?: boolean; confirm?: string;
+  } = {}) => <button type="button" disabled={pending || disabled} className={primary ? "gold-button" : "secondary-button"}
+    onClick={() => { if (!confirm || window.confirm(confirm)) void submit(command); }}>{label}</button>;
+
+  return <section className={styles.console} aria-label="Sterowanie segmentem 1 z 10">
+    <QuizBoard quiz={quiz} />
+    <article className={styles.tools}>
+      <h2>Prowadzenie gry</h2>
+      <p>Każdy zawodnik zaczyna z {QUIZ_LIVES} szansami. W etapie I dwie błędne odpowiedzi lub braki odpowiedzi oznaczają odpadnięcie, nawet gdy świecą jeszcze trzy lampki. Etap II zachowuje szanse. Finał daje pięć nowych szans i punkty za szanse zachowane po etapie II.</p>
+      {admin.bankError && <p role="alert" className="form-error">{admin.bankError}</p>}
+      {quiz.stage === "setup" && <form onSubmit={(event) => {
+        event.preventDefault();
+        if (window.confirm("Zapisać dziesięć stanowisk i wylosować kolejność pytań?")) void submit({ action: "configure", playerIds: slots });
+      }}>
+        <p>Wybierz 10 różnych aktywnych graczy. Każda z czterech drużyn musi być reprezentowana.</p>
+        <div className={styles.slots}>
+          {slots.map((id, index) => <label key={index} className="field-label">Stanowisko {index + 1}
+            <select className="text-input" value={id || ""} required onChange={(event) => {
+              const selected = Number(event.target.value);
+              setSlots((current) => current.map((slot, position) => position === index ? selected : slot));
+            }}>
+              <option value="">Wybierz zawodnika</option>
+              {snapshot.players.map((candidate) => <option key={candidate.id} value={candidate.id} disabled={candidate.id !== id && slots.includes(candidate.id)}>
+                {candidate.nickname} · {getTeam(candidate.teamId).name}
+              </option>)}
+            </select>
+          </label>)}
+        </div>
+        <button className="gold-button" type="submit" disabled={pending || Boolean(admin.bankError) ||
+          slots.some((id) => !id) || new Set(slots).size !== QUIZ_CONTESTANTS || chosenTeams.size !== 4}>Zatwierdź skład</button>
+      </form>}
+      {["ready", "betting", "closed"].includes(quiz.stage) && <div className={styles.actions}>
+        {quiz.stage === "ready" && button("Otwórz zakłady", { action: "open-betting" })}
+        {quiz.stage === "betting" && button("Zamknij zakłady", { action: "close-betting" })}
+        {button("Rozpocznij etap I", { action: "start" }, { primary: true, confirm: "Rozpocząć kwalifikacje i zamknąć zakłady?" })}
+        <span>Przyjęte zakłady · {admin.betCount}</span>
+      </div>}
+      {active && <div className={styles.actions}>
+        {quiz.step === "question" && button("Pokaż pytanie", { action: "show" }, { primary: true, disabled: admin.remaining === 0 })}
+        {admin.canFinishSurvival && button("Zakończ grę zwycięzcy", { action: "finish-survival" })}
+        {quiz.step === "nominate" && <>
+          {quiz.stage === "second" && quiz.nominations.length > 0 && <span>Wybierz zawodnika wskazanego przez odpowiadającego.</span>}
+          {admin.canAnswerSelf && button("Odpowiadam sam", { action: "self" }, { primary: true })}
+          {quiz.nominations.map((id) => <span key={id}>{button(`Wskaż ${player(id)?.nickname}`, { action: "nominate", playerId: id })}</span>)}
+          {admin.canNominationTimeout && button("Czas wskazania minął · −1 szansa", { action: "nomination-timeout" })}
+        </>}
+        {quiz.step === "buzz" && <>
+          {quiz.buzzerOpen ? button("Zamknij przyciski", { action: "stop-buzz" }) :
+            button("Otwórz przyciski", { action: "open-buzz" }, { primary: true })}
+          {admin.canCloseUnanswered && button("Zakończ pytanie bez zgłoszenia", { action: "no-buzz" })}
+        </>}
+        {quiz.step === "answer" && <>
+          {button("Poprawna", { action: "judge", verdict: "correct" }, { primary: true })}
+          {button("Błędna · −1 szansa", { action: "judge", verdict: "wrong" })}
+          {button("Brak odpowiedzi · −1 szansa", { action: "judge", verdict: "timeout" })}
+        </>}
+        {(quiz.step === "review" || quiz.step === "advance") && <>
+          {admin.canReveal && button("Odsłoń odpowiedź", { action: "reveal" })}
+          {button("Zatwierdź i przejdź dalej", { action: "advance" }, { primary: true })}
+        </>}
+        {(quiz.step === "answer" || quiz.step === "nominate" || quiz.buzzerOpen) && (
+          quiz.timer ? button("Zatrzymaj zegar", { action: "stop-timer" }) : button("Włącz zegar", { action: "start-timer" })
+        )}
+      </div>}
+      {admin.canUndo && button("Cofnij ostatnią ocenę", { action: "undo" })}
+      {active && quiz.question && quiz.step !== "question" && quiz.step !== "nominate" && <div className={styles.answer}>
+        <p>Poprawna odpowiedź · pytanie {quiz.question.id}</p><strong>{admin.answer}</strong>
+        {admin.notes.map((note) => <p key={note}>{note}</p>)}
+      </div>}
+      {active && <form className={styles.filters} onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({ action: "timer-settings", response: Number(data.get("response")), nomination: Number(data.get("nomination")), buzzer: Number(data.get("buzz")) });
+      }}>
+        <p>Zegar jest wskazówką. Prowadzący decyduje, kiedy odnotować brak odpowiedzi, wskazania lub zgłoszenia.</p>
+        <label>Odpowiedź (s) <input name="response" type="number" min={1} max={60} defaultValue={admin.responseSeconds} required /></label>
+        <label>Wskazanie (s) <input name="nomination" type="number" min={1} max={60} defaultValue={admin.nominationSeconds} required /></label>
+        <label>Zgłoszenie (s) <input name="buzz" type="number" min={1} max={60} defaultValue={admin.buzzerSeconds} required /></label>
+        <button className="secondary-button" type="submit" disabled={pending}>Zapisz czasy</button>
+      </form>}
+      {quiz.stage === "qualification-blocked" && <>
+        <p>Do etapu III potrzeba trzech zakwalifikowanych zawodników. Sprawdź ostatnią ocenę albo zakończ grę ze zwrotem stawek.</p>
+        {button("Zakończ i zwróć stawki", { action: "void" }, { confirm: "Zakończyć grę bez zwycięzcy i zwrócić stawki?" })}
+      </>}
+      {quiz.stage === "result" && <fieldset className="team-fieldset">
+        <legend>{quiz.winnerOptions.length > 1 ? "Rozstrzygnij remis" : "Potwierdź zwycięzcę"}</legend>
+        {quiz.winnerOptions.map((id) => <label key={id} className={styles.winnerChoice}>
+          <input type="radio" name="quiz-winner" checked={winner === id || quiz.winnerOptions.length === 1} onChange={() => setWinner(id)} />
+          {player(id)?.nickname} · {player(id)?.points} pkt
+        </label>)}
+        {button("Potwierdź zwycięzcę i przyznaj 1 punkt drużynie", { action: "confirm", playerId: winner ?? quiz.winnerOptions[0] },
+          { primary: true, disabled: quiz.winnerOptions.length > 1 && winner === null })}
+      </fieldset>}
+      {quiz.stage === "confirmed" && button("Rozlicz żetony", { action: "settle" },
+        { primary: true, confirm: "Rozliczyć przyjęte zakłady według zapisanego składu?" })}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </article>
+    <BankReview />
+    {canLoad && <details className={styles.tools} open={admin.remaining <= QUIZ_FINAL_LIMIT - quiz.finalCount}>
+      <summary>Pula pytań · pozostało {admin.remaining}</summary>
+      <p>Etap II może trwać dowolnie długo. Zachowaj zapas na maksymalnie {QUIZ_FINAL_LIMIT} pytań finału. Po wyczerpaniu puli gra czeka na nowe pytania.</p>
+      <label className="field-label">Dodatkowe pytania jako tablica JSON z polami id, category, question i answer
+        <textarea className="text-input" rows={5} value={extra} onChange={(event) => setExtra(event.target.value)} />
+      </label>
+      <button className="secondary-button" disabled={pending || !extra.trim()} type="button" onClick={async () => {
+        setImportError("");
+        let items: QuizQuestion[];
+        try {
+          const parsed = JSON.parse(extra);
+          if (!Array.isArray(parsed)) throw new Error();
+          items = parsed;
+        } catch { setImportError("Wklej poprawną tablicę JSON."); return; }
+        if (window.confirm(`Zatwierdzić i dołączyć do kolejki ${items.length} pytań?`)) {
+          await submit({ action: "add-questions", items });
+        }
+      }}>Zatwierdź dodatkowe pytania</button>
+      {importError && <p className="form-error" role="alert">{importError}</p>}
+    </details>}
+  </section>;
+}

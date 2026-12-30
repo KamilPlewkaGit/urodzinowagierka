@@ -3,3 +3,5 @@ Stała nawigacja gracza. Po starcie aktywna zakładka używa numeru segmentu. Pu
 Najdzielniejszy zawodnik i Szczęśliwa szóstka mają osobne nazwy i numery w nawigacji gracza.
 
 Podczas aktywnego pojedynku status całego katalogu pozostaje dostępny w pozostałych zakładkach. Dekodowanie trwa w tle, a plansza pokazuje wczytywanie konkretnej karty bez przesuwania panelu.
+
+Segment VII korzysta ze wspólnej nawigacji gracza. Postęp dekodowania The Floor dotyczy wersji wybranej kategorii, a po zmianie zakładki wciąż widać jej stan.

@@ -1,5 +1,1 @@
-GET wymaga sesji i zwraca wersjonowaną listę zasobów graficznych oraz diagnostykę katalogu. Lista zawiera neutralne adresy, bez klucza odpowiedzi.
-
-POST weryfikuje sesję i przyjmuje UUID urządzenia, wersję listy i liczbę zdekodowanych grafik. Raport zerowy bez wersji oznacza samą obecność. Baza sprawdza aktualność raportu, zapisuje go pod sesją i urządzeniem i zwraca prowadzącemu liczbę obecnych i gotowych graczy oraz urządzeń.
-
-Obserwator odczytuje listę grafik bez diagnostyki i nie może zapisywać obecności lub gotowości.
+GET z sesją zwraca manifest zatwierdzonego zestawu lub null przed wyborem. Prowadzący może użyć parametru katalog=1 do diagnostyki całego katalogu. POST przyjmuje UUID urządzenia, wersję i postęp dekodowania. Serwer odrzuca spóźnione raporty dla innej kategorii. Obserwator pobiera manifest bez ostrzeżeń i etykiet. Raportowanie wymaga sesji gracza lub prowadzącego.

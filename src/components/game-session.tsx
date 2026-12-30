@@ -7,6 +7,8 @@ import { CasinoLogo } from "@/components/casino-logo";
 import { AlkoholicyScreen } from "@/components/alkoholicy-screen";
 import { GoldChallengeScreen, GoldNumberScreen } from "@/components/gold-challenge-screen";
 import { FamiliadaScreen } from "@/components/familiada-screen";
+import { OneZTenScreen } from "@/components/one-z-ten-screen";
+import { QUIZ_POLL_INTERVAL_MS } from "@/lib/one-z-ten-types";
 import { FinaleScreen } from "@/components/finale-screen";
 import { useFloorPreload } from "@/components/floor-preload";
 import { FloorScreen } from "@/components/floor-screen";
@@ -71,7 +73,8 @@ export function useGameSession(initialSnapshot: GameSnapshot, viewerPlayerId?: n
     };
   }, []);
 
-  const intervalMs = snapshot.game.activeSegment === "the-floor" ? THE_FLOOR_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+  const intervalMs = snapshot.game.activeSegment === "the-floor" ? THE_FLOOR_POLL_INTERVAL_MS
+    : snapshot.game.activeSegment === "one-z-ten" ? QUIZ_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (!request.current) void refresh();
@@ -104,6 +107,7 @@ const segmentScreens = {
   sport: SportScreen,
   melodia: MelodiaScreen,
   pojedynki: PojedynkiScreen,
+  "one-z-ten": OneZTenScreen,
   familiada: FamiliadaScreen,
   "gold-challenge": GoldChallengeScreen,
   "gold-six": GoldNumberScreen,
@@ -125,7 +129,8 @@ export function AdminGamePreview({ initialSnapshot }: { initialSnapshot: GameSna
   const router = useRouter();
   const { snapshot, refresh, syncError, leave, leaving, logoutError } = useGameSession(initialSnapshot);
   const waiting = snapshot.game.status === "waiting";
-  useFloorPreload(!waiting && snapshot.game.activeSegment === "the-floor" && snapshot.theFloor.stage !== "results", true);
+  useFloorPreload(!waiting && snapshot.game.activeSegment === "the-floor" && snapshot.theFloor.preloadVersion !== null, false,
+    { readOnly: true, version: snapshot.theFloor.preloadVersion });
 
   useEffect(() => {
     if (waiting) router.replace("/admin");

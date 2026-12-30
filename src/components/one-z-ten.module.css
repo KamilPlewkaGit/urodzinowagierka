@@ -1,0 +1,63 @@
+.board {
+  padding: clamp(1rem, 3vw, 2.8rem);
+  border: 1px solid #536e66;
+  border-radius: 1.15rem;
+  background: radial-gradient(ellipse at 50% 8%, #234637, #101e1c 65%);
+  color: #f7f3e8;
+}
+.header { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; }
+.header h1 { font-family: Georgia, serif; font-weight: 400; font-size: clamp(1.7rem, 3vw, 3.5rem); margin: .15em 0; }
+.stage, .progress { color: #f2d89e; font-weight: 700; }
+.podiums { list-style: none; padding: 0; margin: 1.3rem 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .65rem; }
+.podiums li {
+  border: 1px solid #436257;
+  border-top: 3px solid var(--podium-team, #436257);
+  border-radius: .6rem;
+  padding: .65rem;
+  min-height: 7rem;
+  display: grid;
+  align-content: start;
+  gap: .2rem;
+  background: #152824;
+  overflow-wrap: anywhere;
+}
+.podiums li[data-active="true"] { border-color: #f7db87; background: #344435; box-shadow: inset 0 0 0 1px #f7db87; }
+.podiums li[data-out="true"] { background: #172121; color: #cad3ce; border-color: #515c59; }
+.podiums li[data-finalist="true"]:not([data-out="true"]) { border-bottom-color: #f7db87; }
+.seat, .team { color: #d3ded7; font-size: .78rem; }
+.lights { display: flex; gap: clamp(.2rem, .45vw, .5rem); margin: .25rem 0; }
+.lights i { width: .68rem; height: .68rem; border-radius: 50%; background: #2d3532; border: 1px solid #75857d; transition: background .2s, box-shadow .2s; }
+.lights i[data-lit="true"] { background: #f6d983; box-shadow: 0 0 .45rem #dfb860a8; border-color: #fae7a9; }
+.question { text-align: center; padding: 1.1rem; background: #0c1716; border-radius: .7rem; min-height: 8rem; }
+.question h2 { font-family: Georgia, serif; font-weight: normal; font-size: clamp(1.45rem, 2.4vw, 2.8rem); margin: .33rem 0; }
+.question p { color: #ccdfd6; }
+.question p.reveal { color: #f6d983; font-size: 1.15em; font-weight: 700; }
+.activity, .actions, .filters { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.activity { justify-content: center; padding-top: .5rem; color: #f6d983; }
+.clock { text-align: center; margin-top: .6rem; }
+.clock strong { display: inline-block; margin-left: .35rem; min-width: 3ch; font-variant-numeric: tabular-nums; color: #f6d983; }
+.clock[data-expired="true"] strong { color: #ffb1a3; }
+.board[data-tv="true"] .podiums li { min-height: clamp(7rem, 11vh, 10rem); font-size: clamp(1rem, 1.45vw, 1.65rem); }
+.board[data-tv="true"] .team, .board[data-tv="true"] .seat { font-size: .67em; }
+.board[data-tv="true"] .lights i { width: .75em; height: .75em; }
+.board[data-tv="true"] .question { min-height: 11vh; }
+.console { display: grid; gap: .85rem; margin-block: 1.25rem; }
+.tools, .playerActions { border: 1px solid #4d6359; border-radius: .8rem; padding: 1rem; background: #192824; }
+.tools h2, .tools p, .playerActions p { margin: .4rem 0 .65rem; }
+.tools details, .tools summary { cursor: pointer; }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: .75rem; }
+.filters { margin: .75rem 0; }
+.filters p { flex-basis: 100%; }
+.filters input[type="number"] { width: 4.3rem; padding: .35rem; }
+.answer { margin-top: .65rem; padding: .75rem; border-left: 3px solid #f6d983; background: #242d22; }
+.bank { max-height: 32rem; overflow: auto; padding-left: 1.5rem; }
+.bank li { padding: .6rem .5rem; border-bottom: 1px solid #4d6359; }
+.bank strong, .winnerChoice { display: block; margin-block: .45rem; }
+.winnerChoice input { margin-right: .55rem; }
+.warning { color: #ffcf95; }
+.warning a { text-decoration: underline; }
+.playerActions { margin-top: .6rem; }
+.buzz { width: 100%; min-height: 4rem; justify-content: center; font-size: 1.15rem; }
+@media (max-width: 750px) { .podiums { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 430px) { .podiums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .lights i { transition: none; } }

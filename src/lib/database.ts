@@ -4,6 +4,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { defaults, neon, type NeonQueryPromise } from "@neondatabase/serverless";
 
+import { getQuizBank } from "@/lib/one-z-ten-bank";
+import { changeQuiz, makeQuiz, QuizConflict, quizSnapshot, type QuizBetView, type StoredQuiz } from "@/lib/one-z-ten";
+import type { QuizAction } from "@/lib/one-z-ten-validation";
 import { compareChipBalances } from "@/lib/chips";
 import { CHARADES_BET_STAKE, GOLD_SIX_POINTS_PER_HIT, LEGACY_DUEL_BET_STAKE, STANDARD_DUEL_BET_STAKE, STARTING_TOKENS, TEAM_IDS } from "@/lib/constants";
 import { advanceAlkoholicy, alkoholicyAwardedPoints, AlkoholicyConflict, charadesLeaders, normalizeAlkoholicy } from "@/lib/alkoholicy";
@@ -12,7 +15,7 @@ import { advanceFamiliada, FamiliadaConflict, getFamiliadaSnapshot, type Familia
 import { advanceFinale, FINALE_WINNER_CHIP_REWARD, FinaleConflict, getFinaleSnapshot, rankFinaleTeams, type StoredFinale } from "@/lib/finale";
 import type { AlkoholicyAction, FamiliadaAction, FinaleAction, GoldAction } from "@/lib/validation";
 import { THE_FLOOR_DUEL_SECONDS, THE_FLOOR_PASS_PENALTY_SECONDS, THE_FLOOR_PRESENCE_SECONDS } from "@/lib/floor";
-import { getTheFloorCatalogStatus, getTheFloorContent, getTheFloorDeckKeys, getTheFloorItemCounts, getTheFloorPreloadManifest } from "@/lib/floor-content";
+import { getTheFloorCatalogStatus, getTheFloorContent, getTheFloorItemCounts, getTheFloorSelectedDeck } from "@/lib/floor-content";
 import { SOLENIZANT_LAST_QUESTION_INDEX } from "@/lib/solenizant";
 import { SPORT_BONUS_ROUND_COUNT, SPORT_CHALLENGE_COUNT, SPORT_CHALLENGES } from "@/lib/sport";
 import { MELODIA_LOSER_CONTRIBUTION, MELODIA_SONG_COUNT } from "@/lib/melodia";
@@ -93,6 +96,9 @@ type TheFloorDuelRow = {
   id: number;
   sequence: number;
   category_id: string;
+  category_name: string | null;
+  category_version: string | null;
+  answer_revealed: boolean;
   stage: TheFloorDuelStage;
   team_a_id: TeamId | null;
   team_b_id: TeamId | null;
@@ -122,6 +128,8 @@ type MelodiaSongRow = { id: number; sequence: number; stage: MelodiaSongStage; w
 type MelodiaTeamScoreRow = { team_id: TeamId; points: number };
 type SnapshotQuery<Row> = NeonQueryPromise<false, false, Row[]>;
 type FamiliadaRow = { familiada_state: StoredFamiliada | null; familiada_revision: string };
+type QuizRow = { quiz_state: StoredQuiz | null; quiz_revision: string };
+type QuizViewerBet = { count: number; target: number | null; result: QuizBetView["result"] | null; payout: string | null };
 type FinaleRow = { finale_state: StoredFinale | null; finale_revision: string };
 type AlkoholicyRow = { alkoholicy_state: AlkoholicyProgress | null; alkoholicy_revision: string };
 type GoldRow = { gold_state: GoldProgress | null; gold_revision: string };
@@ -182,6 +190,11 @@ function overallTeamScores(sql: ReturnType<typeof database>) {
       JOIN gold_stakes stake ON stake.round_id = (game.gold_six_state->>'sixRoundId')::UUID
         AND stake.choice = COALESCE(game.gold_six_state->'sixResult'->>'scoreNumber', game.gold_six_state->'sixResult'->>'number')::SMALLINT
       WHERE game.id = 1 AND stake.game_number = 2 AND stake.settled_at IS NOT NULL
+      UNION ALL
+      SELECT winner->>'teamId', 1 FROM game_state game
+      CROSS JOIN LATERAL jsonb_array_elements(game.quiz_state->'play'->'contestants') AS roster(winner)
+      WHERE game.id = 1 AND winner->>'id' = game.quiz_state->'play'->>'winner'
+        AND game.quiz_state->'play'->>'stage' IN ('confirmed', 'settled')
     ), earned AS (
       SELECT team_id, SUM(points) AS points FROM victories GROUP BY team_id
     )
@@ -1252,6 +1265,7 @@ function toTheFloorDuel(row: TheFloorDuelRow, betCount: number, viewerBet: TheFl
     id: row.id,
     sequence: row.sequence,
     categoryId: row.category_id,
+    categoryVersion: row.category_version,
     settledAt: row.settled_at ? toIsoTimestamp(row.settled_at) : null,
     stage: row.stage,
     teamAId: row.team_a_id,
@@ -1328,7 +1342,7 @@ export async function ensureDatabase() {
           id SMALLINT PRIMARY KEY CHECK (id = 1),
           status VARCHAR(16) NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'started')),
           started_at TIMESTAMPTZ,
-          active_segment VARCHAR(16) NOT NULL DEFAULT 'solenizant' CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'gold-six', 'alkoholicy', 'finale')),
+          active_segment VARCHAR(16) NOT NULL DEFAULT 'solenizant' CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'gold-six', 'alkoholicy', 'one-z-ten', 'finale')),
           solenizant_stage VARCHAR(16) NOT NULL DEFAULT 'intro' CONSTRAINT game_state_solenizant_stage_check CHECK (solenizant_stage IN ('intro', 'question', 'scoring', 'results')),
           current_question_index SMALLINT NOT NULL DEFAULT 0 CONSTRAINT game_state_solenizant_question_index_check CHECK (current_question_index BETWEEN 0 AND 5),
           the_floor_stage VARCHAR(16) NOT NULL DEFAULT 'intro' CONSTRAINT game_state_the_floor_stage_check CHECK (the_floor_stage IN ('intro', 'setup', 'betting', 'live', 'result', 'results')),
@@ -1360,6 +1374,28 @@ export async function ensureDatabase() {
       await sql`ALTER TABLE game_state ADD COLUMN IF NOT EXISTS pojedynki_stage VARCHAR(16) NOT NULL DEFAULT 'intro'`;
       await sql`ALTER TABLE game_state ADD COLUMN IF NOT EXISTS current_pojedynki_duel_sequence SMALLINT NOT NULL DEFAULT 0`;
       await sql`ALTER TABLE game_state ADD COLUMN IF NOT EXISTS familiada_state JSONB, ADD COLUMN IF NOT EXISTS familiada_revision UUID NOT NULL DEFAULT gen_random_uuid()`;
+      await sql`ALTER TABLE game_state ADD COLUMN IF NOT EXISTS quiz_state JSONB,
+        ADD COLUMN IF NOT EXISTS quiz_revision UUID NOT NULL DEFAULT gen_random_uuid()`;
+      await sql`
+        CREATE TABLE IF NOT EXISTS quiz_bets (
+          run_id UUID NOT NULL,
+          bettor_id BIGINT NOT NULL REFERENCES players(id),
+          target_id BIGINT NOT NULL REFERENCES players(id),
+          stake NUMERIC(20,4) NOT NULL CHECK (stake = 4),
+          result TEXT NOT NULL DEFAULT 'pending' CHECK (result IN ('pending', 'won', 'lost', 'refunded')),
+          payout NUMERIC(20,4) NOT NULL DEFAULT 0,
+          settled_at TIMESTAMPTZ,
+          PRIMARY KEY (run_id, bettor_id)
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS quiz_chip_transfers (
+          run_id UUID NOT NULL,
+          player_id BIGINT NOT NULL REFERENCES players(id),
+          delta NUMERIC(20,4) NOT NULL,
+          PRIMARY KEY (run_id, player_id)
+        )
+      `;
       await sql`ALTER TABLE game_state ADD COLUMN IF NOT EXISTS finale_state JSONB, ADD COLUMN IF NOT EXISTS finale_revision UUID NOT NULL DEFAULT gen_random_uuid()`;
       await sql`
         ALTER TABLE game_state ADD COLUMN IF NOT EXISTS alkoholicy_state JSONB,
@@ -1373,7 +1409,7 @@ export async function ensureDatabase() {
         DO $$
         BEGIN
           ALTER TABLE game_state DROP CONSTRAINT IF EXISTS game_state_active_segment_check;
-          ALTER TABLE game_state ADD CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'gold-six', 'alkoholicy', 'finale'));
+          ALTER TABLE game_state ADD CONSTRAINT game_state_active_segment_check CHECK (active_segment IN ('solenizant', 'the-floor', 'sport', 'melodia', 'pojedynki', 'familiada', 'gold-challenge', 'gold-six', 'alkoholicy', 'one-z-ten', 'finale'));
           UPDATE game_state SET
             active_segment = CASE WHEN active_segment = 'gold-challenge' AND (gold_state->>'stage' <> 'completed' OR gold_state->>'sixResult' IS NOT NULL)
               THEN 'gold-six' ELSE active_segment END,
@@ -1528,7 +1564,9 @@ export async function ensureDatabase() {
         END $$
       `;
 
-      await sql`ALTER TABLE the_floor_duels ADD COLUMN IF NOT EXISTS item_order JSONB`;
+      await sql`ALTER TABLE the_floor_duels ADD COLUMN IF NOT EXISTS item_order JSONB,
+        ADD COLUMN IF NOT EXISTS category_name TEXT, ADD COLUMN IF NOT EXISTS category_version TEXT,
+        ADD COLUMN IF NOT EXISTS answer_revealed BOOLEAN NOT NULL DEFAULT FALSE`;
       // Keep the saved order of surviving cards, including duels from before shuffling.
       await runWithGameLock(sql, sql`
         WITH removed(category_id, keys) AS (
@@ -2061,10 +2099,10 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
         sport_stage, current_sport_challenge_sequence, current_sport_bonus_sequence,
         melodia_stage, current_melodia_song_sequence, melodia_winning_team_id, melodia_settled_at, melodia_pool_rule,
         pojedynki_stage, current_pojedynki_duel_sequence, familiada_state, familiada_revision, finale_state, finale_revision,
-        alkoholicy_state, alkoholicy_revision, gold_state, gold_revision, gold_six_state, gold_six_revision
+        alkoholicy_state, alkoholicy_revision, gold_state, gold_revision, gold_six_state, gold_six_revision, quiz_state, quiz_revision
       FROM game_state
       WHERE id = 1
-    ` as SnapshotQuery<GameRow & FamiliadaRow & FinaleRow & AlkoholicyRow & GoldRow & GoldNumberRow>,
+    ` as SnapshotQuery<GameRow & FamiliadaRow & FinaleRow & AlkoholicyRow & GoldRow & GoldNumberRow & QuizRow>,
     sql`
       SELECT id, nickname, team_id, tokens, created_at
       FROM players
@@ -2083,7 +2121,7 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     ` as SnapshotQuery<TeamScoreRow>,
     sql`SELECT COALESCE(SUM(tokens), 0) AS total_tokens FROM players WHERE active = TRUE` as SnapshotQuery<TotalTokensRow>,
     sql`
-      SELECT id, sequence, category_id,
+      SELECT id, sequence, category_id, category_name, category_version, answer_revealed,
         stage, team_a_id, team_b_id, active_team_id, item_index, item_order, bet_stake,
         team_a_time_seconds, team_b_time_seconds, turn_started_at, started_at, ended_at, winner_team_id, settled_at
       FROM the_floor_duels
@@ -2148,9 +2186,17 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
       JOIN players player ON player.id = stake.player_id
       WHERE game.id = 1 ORDER BY player.id
     ` as SnapshotQuery<GoldStakeView>,
+    sql`
+      SELECT COUNT(*)::INTEGER AS count,
+        MAX(target_id) FILTER (WHERE bettor_id = ${viewerPlayerId ?? null}::BIGINT) AS target,
+        MAX(result) FILTER (WHERE bettor_id = ${viewerPlayerId ?? null}::BIGINT) AS result,
+        (MAX(payout) FILTER (WHERE bettor_id = ${viewerPlayerId ?? null}::BIGINT))::TEXT AS payout
+      FROM quiz_bets
+      WHERE run_id = (SELECT (quiz_state->>'runId')::UUID FROM game_state WHERE id = 1)
+    ` as SnapshotQuery<QuizViewerBet>,
 
   ] as const;
-  const [gameRows, playerRows, teamScoreRows, totalTokenRows, floorDuelRows, floorBetCountRows, viewerBetRows, sportPairingRows, sportPlayerNumberRows, sportChallengeRows, sportBetCountRows, sportViewerBetRows, sportBonusRows, sportBonusRequirementRows, melodiaSongRows, melodiaTeamScoreRows, melodiaSettlementRows, pojedynkiDuelRows, pojedynkiBetCountRows, pojedynkiViewerBetRows, familiadaBets, alkoholicyBets, goldVotes, goldStakes] = await sql.transaction([...reads], {
+  const [gameRows, playerRows, teamScoreRows, totalTokenRows, floorDuelRows, floorBetCountRows, viewerBetRows, sportPairingRows, sportPlayerNumberRows, sportChallengeRows, sportBetCountRows, sportViewerBetRows, sportBonusRows, sportBonusRequirementRows, melodiaSongRows, melodiaTeamScoreRows, melodiaSettlementRows, pojedynkiDuelRows, pojedynkiBetCountRows, pojedynkiViewerBetRows, familiadaBets, alkoholicyBets, goldVotes, goldStakes, [quizBet]] = await sql.transaction([...reads], {
     isolationLevel: "RepeatableRead",
     readOnly: true,
   }) as unknown as SnapshotRows<typeof reads>;
@@ -2159,19 +2205,35 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     throw new Error("Game state could not be loaded.");
   }
   const game = toGameState(gameRows[0]);
+  const quizBankError = isAdmin && game.activeSegment === "one-z-ten"
+    ? await getQuizBank().then(() => null, () => "Bank pytań ma błędny format lub jest niedostępny. Sprawdź plik źródłowy.")
+    : null;
   const floorDuels = floorDuelRows.map((row) => toTheFloorDuel(
     row,
     floorBetCountRows.find((count) => count.duel_id === row.id)?.bet_count ?? 0,
     viewerBetRows.find((bet) => bet.duel_id === row.id),
   ));
   const currentFloorDuel = floorDuels.find((duel) => duel.sequence === game.currentTheFloorDuelSequence) ?? null;
-  const currentFloorOrder = floorDuelRows.find((row) => row.id === currentFloorDuel?.id)?.item_order;
-  const floorContent = game.activeSegment === "the-floor" && currentFloorDuel && game.theFloorStage !== "results"
-    ? await getTheFloorContent(currentFloorDuel.categoryId, game.theFloorStage === "live" ? currentFloorDuel.itemIndex : null, isAdmin, currentFloorOrder?.[currentFloorDuel.itemIndex])
+  const floorRow = floorDuelRows.find((row) => row.id === currentFloorDuel?.id);
+  const showingFloorCategory = game.activeSegment === "the-floor" && floorRow?.category_id && !["intro", "setup", "results"].includes(game.theFloorStage);
+  const selectedFloorDeck = showingFloorCategory ? await getTheFloorSelectedDeck(floorRow.category_id) : undefined;
+  const floorContent = showingFloorCategory
+    ? await getTheFloorContent(floorRow.category_id, game.theFloorStage === "live" ? floorRow.item_index : null,
+      isAdmin, floorRow.item_order?.[floorRow.item_index], {
+        name: floorRow.category_name, count: floorRow.item_order?.length, revealed: floorRow.answer_revealed,
+      })
     : null;
-  const catalogErrors = isAdmin && game.activeSegment === "the-floor" && game.theFloorStage === "intro"
-    ? (await getTheFloorCatalogStatus()).errors : undefined;
-  const theFloor: TheFloorState = { serverTime: Number(gameRows[0].server_time_ms ?? Date.now()), stage: game.theFloorStage, currentDuel: currentFloorDuel, duels: floorDuels, content: floorContent, catalogErrors };
+  if (floorContent && game.theFloorStage === "betting" && floorRow?.category_version &&
+      floorRow.category_version !== selectedFloorDeck?.manifest.version) {
+    floorContent.categoryError = "Materiały zmieniły się po zatwierdzeniu kategorii. Przywróć wersję pliku z chwili wyboru.";
+  }
+  const floorCatalog = isAdmin && game.activeSegment === "the-floor" && ["intro", "setup"].includes(game.theFloorStage)
+    ? await getTheFloorCatalogStatus() : undefined;
+  const theFloor: TheFloorState = {
+    serverTime: Number(gameRows[0].server_time_ms ?? Date.now()), stage: game.theFloorStage, currentDuel: currentFloorDuel,
+    duels: floorDuels, content: floorContent, catalogErrors: floorCatalog?.errors, categories: floorCatalog?.categories,
+    preloadVersion: selectedFloorDeck?.manifest.version ?? null,
+  };
   const sportChallenges = sportChallengeRows.map((row) => toSportChallenge(
     row,
     sportBetCountRows.find((count) => count.challenge_id === row.id)?.bet_count ?? 0,
@@ -2275,6 +2337,10 @@ export async function getGameSnapshot(viewerPlayerId?: number, options?: { admin
     },
     goldChallenge: getGoldSnapshot(gameRows[0].gold_state, gameRows[0].gold_revision, players, goldVotes, goldStakes, viewerPlayerId, isAdmin),
     goldSix: getGoldNumberSnapshot(gameRows[0].gold_six_state, gameRows[0].gold_six_revision, goldStakes, viewerPlayerId, isAdmin),
+    quiz: quizSnapshot(gameRows[0].quiz_state, gameRows[0].quiz_revision, Number(gameRows[0].server_time_ms),
+      isAdmin && game.activeSegment === "one-z-ten", viewerPlayerId, quizBet?.target && quizBet.result
+        ? { target: quizBet.target, result: quizBet.result, payout: quizBet.payout ?? "0" } : null,
+      quizBet?.count ?? 0, quizBankError),
     finale: getFinaleSnapshot(gameRows[0].finale_state, gameRows[0].finale_revision, teamScores, isAdmin),
   };
 }
@@ -2398,6 +2464,8 @@ export async function resetGame() {
       DELETE FROM pojedynki_duels
       RETURNING id
     ),
+    cleared_quiz_bets AS (DELETE FROM quiz_bets),
+    cleared_quiz_transfers AS (DELETE FROM quiz_chip_transfers),
     cleared_familiada_bets AS (
       DELETE FROM familiada_bets
       RETURNING match_index
@@ -2452,6 +2520,8 @@ export async function resetGame() {
         current_pojedynki_duel_sequence = 0,
         familiada_state = NULL,
         familiada_revision = gen_random_uuid(),
+        quiz_state = NULL,
+        quiz_revision = gen_random_uuid(),
         finale_state = NULL,
         finale_revision = gen_random_uuid(),
         alkoholicy_state = NULL,
@@ -2641,7 +2711,178 @@ export async function confirmSolenizantScore(input: { questionIndex: number; tea
   return rows[0]?.completed === true || rows[0]?.completed === "t";
 }
 
-/** Seeds the discovered category slots and opens The Floor team setup. */
+function quizRoster(sql: ReturnType<typeof database>) {
+  return sql`
+    SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'nickname', nickname, 'teamId', team_id)
+      ORDER BY id), '[]'::JSONB) FROM players WHERE active
+  `;
+}
+
+const quizStale = "Stan 1 z 10 się zmienił. Odświeżono planszę. Spróbuj ponownie.";
+
+export async function applyQuizAction({ revision, command }: QuizAction, viewerPlayerId?: number) {
+  await ensureDatabase();
+  const sql = database();
+  if (command.action === "bet" && viewerPlayerId !== undefined) {
+    await placeQuizBet(viewerPlayerId, command.runId, command.target);
+    return true;
+  }
+  if (command.action === "buzz") return viewerPlayerId !== undefined && acceptQuizBuzz(sql, viewerPlayerId, command.windowId);
+  const [current] = await sql`
+    SELECT quiz_state, quiz_revision, ROUND(EXTRACT(EPOCH FROM statement_timestamp()) * 1000) AS now,
+      CASE WHEN ${command.action === "configure"} THEN (${quizRoster(sql)}) END AS roster
+    FROM game_state WHERE id = 1 AND status = 'started' AND active_segment = 'one-z-ten'
+  ` as (QuizRow & { now: string; roster: StoredQuiz["roster"] | null })[];
+  if (!current || current.quiz_revision !== revision) throw new QuizConflict(quizStale);
+  let next: StoredQuiz;
+  if (command.action === "configure") {
+    if (current.quiz_state) throw new QuizConflict("Skład i kolejność pytań zostały już zapisane.");
+    next = await makeQuiz(command.playerIds, current.roster ?? []);
+  } else {
+    next = await changeQuiz(current.quiz_state, command, Number(current.now));
+  }
+  if (command.action === "settle" || command.action === "void") {
+    await settleQuiz(sql, revision, next, command.action === "void");
+    return true;
+  }
+  const [saved] = await runWithGameLock(sql, sql`
+    WITH changed AS (
+      UPDATE game_state SET quiz_state = ${JSON.stringify(next)}::JSONB, quiz_revision = gen_random_uuid()
+      WHERE id = 1 AND status = 'started' AND active_segment = 'one-z-ten' AND quiz_revision = ${revision}::UUID
+        AND (${current.roster === null ? null : JSON.stringify(current.roster)}::JSONB IS NULL
+          OR ${JSON.stringify(current.roster)}::JSONB = (${quizRoster(sql)}))
+      RETURNING id
+    )
+    INSERT INTO admin_actions (action, details)
+    SELECT 'quiz_action', jsonb_build_object('command', ${command.action}::TEXT, 'runId', ${next.runId}::TEXT,
+      'questionId', ${next.play.turn?.question.id ?? null}::BIGINT,
+      'winner', ${next.play.winner}::BIGINT, 'verdict', ${command.action === "judge" ? command.verdict : null}::TEXT,
+      'respondent', ${next.play.turn?.respondent ?? next.play.nextRespondent}::BIGINT)
+    FROM changed RETURNING id
+  `, command.action === "configure");
+  if (!saved) throw new QuizConflict(quizStale);
+  return true;
+}
+
+async function acceptQuizBuzz(sql: ReturnType<typeof database>, playerId: number, windowId: string) {
+  const [accepted] = await runWithGameLock(sql, sql`
+    WITH buzz AS (
+      UPDATE game_state SET quiz_state = jsonb_set(quiz_state, '{play}', quiz_state->'play' || jsonb_build_object(
+        'step', 'answer', 'timer', NULL,
+        'turn', quiz_state->'play'->'turn' || jsonb_build_object('buzzerOpen', FALSE, 'buzzerWinner', ${playerId}::BIGINT,
+          'respondent', ${playerId}::BIGINT)
+      )), quiz_revision = gen_random_uuid()
+      WHERE id = 1 AND status = 'started' AND active_segment = 'one-z-ten'
+        AND quiz_state->'play'->>'stage' = 'third' AND quiz_state->'play'->>'step' = 'buzz'
+        AND quiz_state->'play'->'turn'->>'buzzerWindowId' = ${windowId}
+        AND quiz_state->'play'->'turn'->'buzzerOpen' = 'true'::JSONB
+        AND quiz_state->'play'->'contestants' @> jsonb_build_array(jsonb_build_object(
+          'id', ${playerId}::BIGINT, 'finalist', TRUE, 'eliminated', FALSE))
+        AND EXISTS (SELECT 1 FROM players WHERE id = ${playerId} AND active)
+      RETURNING quiz_state
+    )
+    INSERT INTO admin_actions (action, details)
+    SELECT 'quiz_action', jsonb_build_object('command', 'buzz', 'runId', quiz_state->>'runId', 'playerId', ${playerId}::BIGINT,
+      'questionId', quiz_state->'play'->'turn'->'question'->'id')
+    FROM buzz RETURNING id
+  `);
+  return Boolean(accepted);
+}
+
+async function placeQuizBet(bettorId: number, runId: string, target: number) {
+  const sql = database();
+  const [placed] = await runWithGameLock(sql, sql`
+    WITH candidate AS (
+      SELECT game.id
+      FROM game_state game
+      WHERE game.id = 1 AND game.status = 'started' AND game.active_segment = 'one-z-ten'
+        AND game.quiz_state->>'runId' = ${runId} AND game.quiz_state->'play'->>'stage' = 'betting'
+        AND game.quiz_state->'roster' @> jsonb_build_array(jsonb_build_object('id', ${bettorId}::BIGINT))
+        AND NOT (game.quiz_state->'play'->'contestants' @> jsonb_build_array(jsonb_build_object('id', ${bettorId}::BIGINT)))
+        AND game.quiz_state->'play'->'contestants' @> jsonb_build_array(jsonb_build_object('id', ${target}::BIGINT))
+        AND NOT EXISTS (SELECT 1 FROM quiz_bets WHERE run_id = ${runId}::UUID AND bettor_id = ${bettorId})
+    ), debit AS (
+      UPDATE players SET tokens = tokens - ${STANDARD_DUEL_BET_STAKE}::NUMERIC
+      WHERE id = ${bettorId} AND active AND tokens >= ${STANDARD_DUEL_BET_STAKE}::NUMERIC
+        AND EXISTS (SELECT 1 FROM candidate)
+      RETURNING id
+    )
+    INSERT INTO quiz_bets (run_id, bettor_id, target_id, stake)
+    SELECT ${runId}::UUID, id, ${target}, ${STANDARD_DUEL_BET_STAKE}::NUMERIC FROM debit RETURNING bettor_id
+  `);
+  if (!placed) throw new QuizConflict("Nie można przyjąć zakładu. Sprawdź uprawnienia, saldo i czy zakłady są nadal otwarte.");
+}
+
+async function settleQuiz(sql: ReturnType<typeof database>, revision: string, next: StoredQuiz, refund: boolean) {
+  const winner = next.play.contestants.find(({ id }) => id === next.play.winner);
+  const payers = next.play.contestants.filter(({ id }) => id !== winner?.id).map(({ id }) => id);
+  const recipients = next.roster.filter(({ teamId }) => teamId === winner?.teamId).map(({ id }) => id);
+  const [{ status, insufficient }] = await runWithGameLock(sql, sql`
+    WITH candidate AS (
+      SELECT id FROM game_state
+      WHERE id = 1 AND status = 'started' AND active_segment = 'one-z-ten' AND quiz_revision = ${revision}::UUID
+        AND quiz_state->>'runId' = ${next.runId} AND quiz_state->'play'->>'stage' = ${refund ? "qualification-blocked" : "confirmed"}
+    ), bets AS (
+      SELECT bettor_id, stake, target_id = ${winner?.id ?? null}::BIGINT AS correct FROM quiz_bets
+      WHERE run_id = ${next.runId}::UUID AND result = 'pending' AND EXISTS (SELECT 1 FROM candidate)
+    ), totals AS (
+      SELECT COALESCE(SUM(stake), 0) AS escrow,
+        COALESCE(SUM(stake) FILTER (WHERE correct), 0) * 10000 AS profit_units,
+        COALESCE(SUM(stake) FILTER (WHERE NOT correct), 0) * 10000 AS loss_units
+      FROM bets
+    ), divisions AS (
+      SELECT player_id::BIGINT, position, ${payers.length}::NUMERIC AS members, -profit_units AS units
+      FROM totals CROSS JOIN jsonb_array_elements_text(${JSON.stringify(payers)}::JSONB) WITH ORDINALITY AS roster(player_id, position)
+      WHERE NOT ${refund} AND profit_units > 0
+      UNION ALL
+      SELECT player_id::BIGINT, position, ${recipients.length}::NUMERIC, loss_units
+      FROM totals CROSS JOIN jsonb_array_elements_text(${JSON.stringify(recipients)}::JSONB) WITH ORDINALITY AS roster(player_id, position)
+      WHERE NOT ${refund} AND loss_units > 0
+    ), transfers AS (
+      SELECT player_id, (div(units, members) + SIGN(units) * (position <= ABS(mod(units, members)))::INTEGER) / 10000 AS delta
+      FROM divisions
+      UNION ALL
+      SELECT bettor_id, CASE WHEN ${refund} THEN stake ELSE 2 * stake END
+      FROM bets WHERE ${refund} OR correct
+    ), allocated AS (
+      SELECT player_id, SUM(delta) AS delta FROM transfers GROUP BY player_id
+    ), outcome AS (
+      SELECT CASE
+        WHEN NOT EXISTS (SELECT 1 FROM candidate) THEN 'conflict'
+        WHEN (SELECT COALESCE(SUM(delta), 0) FROM allocated) <> (SELECT escrow FROM totals) THEN 'unbalanced'
+        WHEN EXISTS (SELECT 1 FROM allocated a LEFT JOIN players p ON p.id = a.player_id
+          WHERE p.id IS NULL OR p.tokens + a.delta > 9999999999999999.9999) THEN 'limits'
+        WHEN EXISTS (SELECT 1 FROM allocated a JOIN players p ON p.id = a.player_id WHERE p.tokens + a.delta < 0) THEN 'insufficient'
+        ELSE 'saved'
+      END AS status
+    ), changed AS (
+      UPDATE game_state SET quiz_state = ${JSON.stringify(next)}::JSONB, quiz_revision = gen_random_uuid()
+      WHERE id IN (SELECT id FROM candidate) AND (SELECT status FROM outcome) = 'saved' RETURNING id
+    ), updated AS (
+      UPDATE players p SET tokens = p.tokens + a.delta FROM allocated a
+      WHERE p.id = a.player_id AND EXISTS (SELECT 1 FROM changed) RETURNING p.id, a.delta
+    ), ledger AS (
+      INSERT INTO quiz_chip_transfers (run_id, player_id, delta)
+      SELECT ${next.runId}::UUID, id, delta FROM updated
+    ), settled AS (
+      UPDATE quiz_bets q SET result = CASE WHEN ${refund} THEN 'refunded' WHEN b.correct THEN 'won' ELSE 'lost' END,
+        payout = CASE WHEN ${refund} THEN b.stake WHEN b.correct THEN b.stake * 2 ELSE 0 END, settled_at = NOW()
+      FROM bets b WHERE q.run_id = ${next.runId}::UUID AND q.bettor_id = b.bettor_id AND EXISTS (SELECT 1 FROM changed)
+    ), audited AS (
+      INSERT INTO admin_actions (action, details)
+      SELECT 'quiz_settlement', jsonb_build_object('runId', ${next.runId}::TEXT, 'winner', ${winner?.id ?? null}::BIGINT,
+        'refunded', ${refund}::BOOLEAN, 'totalStakes', (SELECT escrow FROM totals)) FROM changed
+    )
+    SELECT status, (SELECT string_agg(p.nickname, ', ' ORDER BY p.id)
+      FROM players p JOIN allocated a ON p.id = a.player_id WHERE p.tokens + a.delta < 0) AS insufficient FROM outcome
+  `, true) as { status: string; insufficient: string | null }[];
+  if (status === "insufficient") throw new QuizConflict(
+    `Brakuje żetonów u graczy: ${insufficient}. Sprawdź ich salda w panelu graczy i po uzgodnionej korekcie ponów rozliczenie.`);
+  if (status === "limits" || status === "unbalanced") throw new QuizConflict("Bilans przekracza dozwolone limity albo nie można rozdzielić całej puli. Sprawdź salda i skład przed ponowieniem.");
+  if (status !== "saved") throw new QuizConflict(quizStale);
+}
+
+/** Opens the existing duel schedule with slots that require an explicit category. */
 export async function startTheFloorSegment() {
   await ensureDatabase();
   const { available } = await getTheFloorCatalogStatus();
@@ -2651,13 +2892,12 @@ export async function startTheFloorSegment() {
     WITH opened AS (
       UPDATE game_state
       SET active_segment = 'the-floor', the_floor_stage = 'setup', current_the_floor_duel_sequence = 0
-      WHERE id = 1 AND status = 'started' AND the_floor_stage = 'intro'
+      WHERE id = 1 AND status = 'started' AND active_segment = 'the-floor' AND the_floor_stage = 'intro'
       RETURNING id
     ),
     seeded AS (
       INSERT INTO the_floor_duels (sequence, category_id)
-      SELECT (position - 1)::INTEGER, category_id
-      FROM opened CROSS JOIN jsonb_array_elements_text(${JSON.stringify(available)}::JSONB) WITH ORDINALITY AS category(category_id, position)
+      SELECT position, '' FROM opened CROSS JOIN generate_series(0, ${available.length - 1}) AS slots(position)
       ON CONFLICT (sequence) DO NOTHING
       RETURNING id
     )
@@ -2707,11 +2947,12 @@ export async function restartTheFloorSegment() {
   `);
 }
 
-/** Assigns two teams to the currently selected category and opens betting. */
-export async function configureTheFloorDuel(input: { teamAId: TeamId; teamBId: TeamId }) {
+/** Locks the administrator's two teams and explicit category choice into the current duel. */
+export async function configureTheFloorDuel(input: { eventId: number; categoryId: string; teamAId: TeamId; teamBId: TeamId }) {
   await ensureDatabase();
+  const deck = await getTheFloorSelectedDeck(input.categoryId);
+  if (!deck?.keys.length) return "no-items";
   const sql = database();
-  const decks = JSON.stringify(await getTheFloorDeckKeys());
   const rows = (await sql`
     WITH current_game AS (
       SELECT current_the_floor_duel_sequence
@@ -2722,13 +2963,14 @@ export async function configureTheFloorDuel(input: { teamAId: TeamId; teamBId: T
     configured AS (
       UPDATE the_floor_duels AS duel
       SET team_a_id = ${input.teamAId}, team_b_id = ${input.teamBId}, stage = 'betting', bet_stake = ${STANDARD_DUEL_BET_STAKE}::NUMERIC, item_index = 0,
+        category_id = ${deck.summary.id}, category_name = ${deck.summary.name}, category_version = ${deck.manifest.version},
         item_order = (SELECT jsonb_agg(item ORDER BY random())
-          FROM jsonb_array_elements_text((${decks}::JSONB) -> duel.category_id) AS items(item)),
+          FROM jsonb_array_elements_text(${JSON.stringify(deck.keys)}::JSONB) AS items(item)), answer_revealed = FALSE,
         team_a_time_seconds = ${THE_FLOOR_DUEL_SECONDS}, team_b_time_seconds = ${THE_FLOOR_DUEL_SECONDS},
         active_team_id = NULL, turn_started_at = NULL, started_at = NULL, ended_at = NULL, winner_team_id = NULL, settled_at = NULL
       FROM current_game
       WHERE duel.sequence = current_game.current_the_floor_duel_sequence
-        AND jsonb_array_length((${decks}::JSONB) -> duel.category_id) > 0
+        AND duel.id = ${input.eventId}
         AND duel.stage = 'pending'
         AND ${input.teamAId} <> ${input.teamBId}
       RETURNING duel.id
@@ -2741,7 +2983,7 @@ export async function configureTheFloorDuel(input: { teamAId: TeamId; teamBId: T
     )
     SELECT EXISTS (SELECT 1 FROM advanced) AS completed
   `) as CompletionRow[];
-  return rows[0]?.completed === true || rows[0]?.completed === "t";
+  return rows[0]?.completed === true || rows[0]?.completed === "t" ? "configured" : "conflict";
 }
 
 /** Debits the stake stored for the open duel only once from a player outside the competing teams. */
@@ -2795,13 +3037,30 @@ function connectedFloorDevices(sql: ReturnType<typeof database>) {
   `;
 }
 
+async function selectedFloorMaterials() {
+  await ensureDatabase();
+  const sql = database();
+  const [duel] = await sql`
+    SELECT duel.id, duel.category_id, duel.category_version, duel.item_order
+    FROM game_state game JOIN the_floor_duels duel ON duel.sequence = game.current_the_floor_duel_sequence
+    WHERE game.id = 1 AND game.active_segment = 'the-floor' AND game.the_floor_stage IN ('betting', 'live', 'result')
+  ` as Pick<TheFloorDuelRow, "id" | "category_id" | "category_version" | "item_order">[];
+  const deck = duel ? await getTheFloorSelectedDeck(duel.category_id) : undefined;
+  return { duel, deck };
+}
+
+export async function getActiveFloorManifest() {
+  const { deck } = await selectedFloorMaterials();
+  return deck?.manifest ?? null;
+}
+
 export async function reportTheFloorPreload(
   sessionToken: string, deviceId: string, version: string | null, decoded: number, failed: string[], isAdmin: boolean,
 ): Promise<TheFloorPreloadStatus | null> {
   await ensureDatabase();
   const sql = database();
-  const manifest = version ? await getTheFloorPreloadManifest() : null;
-  if (manifest && (manifest.version !== version || decoded + failed.length > manifest.urls.length ||
+  const manifest = version ? await getActiveFloorManifest() : null;
+  if (version && (!manifest || manifest.version !== version || decoded + failed.length > manifest.urls.length ||
     failed.some((url) => !manifest.urls.includes(url)))) return null;
 
   const rows = await runWithGameLock(sql, sql`
@@ -2835,8 +3094,10 @@ export async function reportTheFloorPreload(
 /** Closes optional betting and starts team A's timer once all connected devices are ready. */
 export async function startTheFloorDuel(sessionToken: string, deviceId: string) {
   await ensureDatabase();
-  const manifest = await getTheFloorPreloadManifest();
-  if (manifest.issues.length) return "assets";
+  const { duel, deck } = await selectedFloorMaterials();
+  if (!duel || !deck || !deck.keys.length || (duel.category_version && duel.category_version !== deck.manifest.version) ||
+      duel.item_order?.some((key) => !deck.keys.includes(key))) return "assets";
+  const { manifest } = deck;
   const sql = database();
   const rows = (await runWithGameLock(sql, sql`
     WITH connected AS (
@@ -2863,7 +3124,8 @@ export async function startTheFloorDuel(sessionToken: string, deviceId: string) 
       SET stage = 'live', active_team_id = current_duel.team_a_id, turn_started_at = NOW(), started_at = NOW()
       FROM current_duel
       WHERE duel.id = current_duel.id
-        AND (SELECT ok FROM ready)
+        AND (SELECT ok FROM ready) AND duel.id = ${duel.id} AND duel.category_id = ${duel.category_id}
+        AND duel.category_version IS NOT DISTINCT FROM ${duel.category_version}::TEXT
         AND current_duel.team_a_id IS NOT NULL AND current_duel.team_b_id IS NOT NULL
       RETURNING duel.id
     ),
@@ -2912,6 +3174,7 @@ export async function advanceTheFloorDuel(action: "correct" | "pass") {
       SET
         team_a_time_seconds = prepared.next_a,
         team_b_time_seconds = prepared.next_b,
+        answer_revealed = FALSE,
         item_index = CASE
           WHEN prepared.next_a = 0 OR prepared.next_b = 0 THEN duel.item_index
           ELSE (duel.item_index + 1) % GREATEST(1, COALESCE(jsonb_array_length(duel.item_order), (${itemCounts}::JSONB ->> duel.category_id)::INTEGER))
@@ -2978,11 +3241,24 @@ export async function finishExpiredTheFloorDuel() {
   return rows[0] ?? null;
 }
 
+export async function revealTheFloorAnswer(eventId: number, itemIndex: number) {
+  await ensureDatabase();
+  const sql = database();
+  const [revealed] = await runWithGameLock(sql, sql`
+    UPDATE the_floor_duels duel SET answer_revealed = TRUE
+    FROM game_state game WHERE game.id = 1 AND game.active_segment = 'the-floor' AND game.the_floor_stage = 'live'
+      AND duel.sequence = game.current_the_floor_duel_sequence AND duel.stage = 'live'
+      AND duel.id = ${eventId} AND duel.item_index = ${itemIndex}
+    RETURNING duel.id
+  `);
+  return Boolean(revealed);
+}
+
 export function endTheFloorDuel(winnerTeamId: TeamId, eventId: number) {
   return settleStandardTeamDuel("the-floor", winnerTeamId, eventId);
 }
 
-/** Appends newly discovered categories and opens the next slot or the segment summary. */
+/** Extends the slot count when the catalog grows, without assigning any category. */
 export async function moveToNextTheFloorDuel() {
   await ensureDatabase();
   const { available } = await getTheFloorCatalogStatus();
@@ -3001,10 +3277,10 @@ export async function moveToNextTheFloorDuel() {
     ),
     appended AS (
       INSERT INTO the_floor_duels (sequence, category_id)
-      SELECT (SELECT MAX(sequence) FROM the_floor_duels) + ROW_NUMBER() OVER (ORDER BY category.position), category.category_id
-      FROM current_game CROSS JOIN jsonb_array_elements_text(${JSON.stringify(available)}::JSONB)
-        WITH ORDINALITY AS category(category_id, position)
-      WHERE NOT EXISTS (SELECT 1 FROM the_floor_duels duel WHERE duel.category_id = category.category_id)
+      SELECT position, '' FROM current_game CROSS JOIN generate_series(
+        (SELECT COALESCE(MAX(sequence), -1) + 1 FROM the_floor_duels), ${available.length - 1}
+      ) AS slots(position)
+      ON CONFLICT (sequence) DO NOTHING
       RETURNING sequence
     ),
     next_slot AS (

@@ -57,12 +57,12 @@ export function FloorScreen({ snapshot, refresh, viewerRole, viewerPlayerId }: F
           {floor.stage === "intro" ? <>
             <span className="eyebrow">{getSegmentNumber(snapshot.game.activeSegment)}</span><h1>{THE_FLOOR_TITLE}</h1>
             <p>{STANDARD_DUEL_BET_DESCRIPTION}</p>
-            <div className="segment-rules"><span><strong>Tryb:</strong> drużyna kontra drużyna</span><span><strong>Format:</strong> jeden pojedynek na kategorię</span></div>
+            <div className="segment-rules"><span><strong>Tryb:</strong> drużyna kontra drużyna</span><span><strong>Format:</strong> kategoria wybierana przed każdym pojedynkiem</span></div>
           </> : null}
 
-          {floor.stage === "setup" && category ? <>
-            <span className="eyebrow">Pojedynek {duel ? duel.sequence + 1 : 1}/{floor.duels.length} · wybór drużyn</span><h1>{category.name}</h1>
-            <p>{category.instructions}</p><p className="floor-waiting">Prowadzący wybiera teraz dwie rywalizujące drużyny.</p>
+          {floor.stage === "setup" ? <>
+            <span className="eyebrow">Pojedynek {duel ? duel.sequence + 1 : 1}/{floor.duels.length} · przygotowanie</span><h1>{THE_FLOOR_TITLE}</h1>
+            <p className="floor-waiting">Prowadzący wybiera drużyny i kategorię pojedynku.</p>
           </> : null}
 
           {floor.stage === "betting" && duel && category && teamA && teamB ? <>
@@ -79,6 +79,7 @@ export function FloorScreen({ snapshot, refresh, viewerRole, viewerPlayerId }: F
             <h1 className="floor-category-title">{category.name}</h1><p>{category.instructions}</p>
             <FloorDuelists teamA={teamA} teamB={teamB} activeTeamId={duel.activeTeamId} times={times} />
             <FloorPrompt prompt={category.prompt} alt={`Grafika kategorii ${category.name}, pozycja ${duel.itemIndex + 1}`} />
+            <p className="floor-public-answer" aria-live="polite">{category.revealedAnswer}</p>
           </> : null}
 
           {floor.stage === "result" && duel ? <>

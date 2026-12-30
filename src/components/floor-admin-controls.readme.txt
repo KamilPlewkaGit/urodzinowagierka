@@ -1,4 +1,4 @@
-Steruje wyborem drużyn, zakładami, zegarem, odpowiedziami i rozliczeniem The Floor. Panel gotowości pokazuje postęp dekodowania i obecne urządzenia. Start przesyła UUID karty prowadzącego, aby serwer ponownie sprawdził gotowość. Starszy zapis wyniku bez rozliczenia można ponowić dla tego samego zwycięzcy.
+Steruje wyborem drużyn, zakładami, zegarem, odpowiedziami i rozliczeniem The Floor. Prowadzący wybiera drużyny, filtruje pełny katalog po nazwie lub opisie i potwierdza kategorię bieżącego pojedynku. Katalog pokazuje typ, liczbę poprawnych kart i ostrzeżenia. Panel gotowości pokazuje postęp dekodowania wybranej kategorii i obecne urządzenia. Start przesyła UUID karty prowadzącego, aby serwer ponownie sprawdził gotowość. Starszy zapis wyniku bez rozliczenia można ponowić dla tego samego zwycięzcy.
 
 Panel wyboru zwycięzcy informuje o przyznaniu 1 punktu w klasyfikacji ogólnej i przesyła identyfikator pojedynku przy zatwierdzeniu wyniku.
 
@@ -6,4 +6,4 @@ Plansza pozostaje zamontowana przy zmianie pozycji. Pole odpowiedzi ma stałą w
 
 Przy otwartych zakładach prowadzący widzi rzeczywistą stawkę na bieżącą rundę.
 
-Przycisk „Kontynuuj” po ostatnim zapisanym pojedynku uruchamia przejście do nowej kategorii, jeśli serwer ją odkrył, albo do podsumowania.
+Przejście po rozliczeniu otwiera ponowny wybór drużyn i kategorii lub podsumowanie ostatniego pojedynku. Odsłonięcie pokazuje odpowiedź na ekranach bez zmiany zegara lub karty.

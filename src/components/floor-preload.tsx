@@ -44,7 +44,7 @@ async function decodeImage(url: string, signal: AbortSignal) {
   }
 }
 
-export function useFloorPreload(active: boolean, showConnected = false, { readOnly = false } = {}) {
+export function useFloorPreload(active: boolean, showConnected = false, { readOnly = false, version = null }: { readOnly?: boolean; version?: string | null } = {}) {
   const [state, setState] = useState<FloorPreload>(initial);
   const retry = useRef<() => void>(() => {});
 
@@ -117,7 +117,8 @@ export function useFloorPreload(active: boolean, showConnected = false, { readOn
             signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
           });
           if (!response.ok) throw new Error();
-          manifest = await response.json() as TheFloorPreloadManifest;
+          manifest = (await response.json() as TheFloorPreloadManifest | null) ?? undefined;
+          if (!manifest || manifest.version !== version) { manifest = undefined; return; }
         }
         const urls = manifest.urls.filter((url) => !decoded.has(url));
         let index = 0;
@@ -158,10 +159,10 @@ export function useFloorPreload(active: boolean, showConnected = false, { readOn
       window.clearInterval(heartbeat);
       retry.current = () => {};
     };
-  }, [active, showConnected, readOnly]);
+  }, [active, showConnected, readOnly, version]);
 
   const total = state.manifest?.urls.length;
-  const localReady = total !== undefined && state.decoded === total && !state.manifest?.issues.length;
+  const localReady = total !== undefined && state.manifest?.version === version && state.decoded === total && !state.manifest.issues.length;
   const ready = localReady && state.confirmed && !state.error &&
     Boolean(state.connected && state.connected.readyDevices === state.connected.devices);
   return { ...state, total, localReady, ready, retry: () => retry.current() };
@@ -173,8 +174,8 @@ export function FloorPreloadProgress({ preload, admin = false }: { preload: Retu
   const failedAssets = [...new Set([...failed, ...(connected?.failedAssets ?? [])])];
   return (
     <div className="floor-preload">
-      {admin && ready ? <p className="form-success" role="status">Wszystkie zdjęcia zostały wczytane. Możesz rozpocząć grę!</p>
-        : <p role="status">Wczytywanie zdjęć The Floor...</p>}
+      {admin && ready ? <p className="form-success" role="status">Materiały wybranej kategorii są gotowe. Możesz rozpocząć pojedynek.</p>
+        : <p role="status">Sprawdzanie gotowości wybranej kategorii…</p>}
       {total !== undefined && !ready && <p>Zdjęcia: {decoded} / {total} · {total ? Math.floor(decoded * 100 / total) : 100}%</p>}
       {admin && connected && <>
         <p>Gotowi gracze: {connected.readyPlayers} / {connected.players} · Wczytują: {connected.players - connected.readyPlayers}</p>

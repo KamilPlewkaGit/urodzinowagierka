@@ -1,1 +1,1 @@
-GET zwraca grafikę z serwerowego katalogu pod neutralnym skrótem. Klient nie podaje nazwy pliku ani zewnętrznego adresu. Obrazy mają długą pamięć podręczną. Serwer dopuszcza tylko skonfigurowane źródła HTTPS dla dawnych odwołań i sprawdza typ obrazu.
+GET zwraca zdekodowaną grafikę z katalogu według skrótu zasobu. Obsługuje bajty lokalne, obraz osadzony i zasoby HTTPS zatwierdzonych hostów, w tym wyniki PageImages Wikipedii. Kontroluje przekierowania i typ odpowiedzi. Ten sam adres służy do wczytania i wyświetlenia karty.

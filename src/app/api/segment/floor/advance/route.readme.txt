@@ -1,15 +1,1 @@
-File: `src/app/api/segment/floor/advance/route.ts`
-
-Purpose and responsibilities: Applies an administrator-confirmed correct answer or pass to the active The Floor team duel.
-
-Important exports, inputs, and outputs: Admin-only `POST(request)` validates `{ action: "correct" | "pass" }` and returns `{ ok: true }` or Polish errors.
-
-Dependencies: Next Route Handler APIs, Floor action validation, opaque sessions, and `database.ts`.
-
-Backend/database interactions: The database materializes server elapsed time, advances the image, switches the active team after a correct answer, or deducts 3 seconds while retaining that team after a pass. A zero clock ends the duel and opens winner selection without settlement.
-
-Implementation details: The route never accepts a client clock, item position, team, or winner.
-
-The persistence service uses the actual category item count from the content loader to wrap progression in JSON order.
-
-Zwiększa pozycję w zapisanej kolejności pojedynku. Starsze niezakończone rozgrywki używają indeksu pozycji w JSON-ie.
+POST wymaga sesji prowadzącego. Akcje correct i pass zachowują zasady zegara: poprawna odpowiedź zmienia drużynę, a pas odejmuje 3 sekundy i zachowuje turę. Reveal z eventId i itemIndex publikuje odpowiedź aktualnej karty. Baza odczytuje zegar serwera i prowadzi do wyniku po wygaśnięciu czasu.

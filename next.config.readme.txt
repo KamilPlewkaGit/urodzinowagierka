@@ -17,3 +17,5 @@ Output file tracing includes public/the floor for the three game pages, the snap
 Ślad plików wdrożenia obejmuje katalog The Floor także w trasach konfiguracji pojedynku, przejścia do kolejnego pojedynku, kontroli gotowości i listy grafik. Czytnik ma dostęp do tych samych plików na każdej ścieżce.
 
 Widok /obserwator również pakuje katalog The Floor potrzebny do pierwszej migawki.
+
+Ślad wdrożeniowy stron gry, migawki i trasy 1 z 10 zawiera wyłącznie oryginalny plik banku, potrzebny do odczytu po stronie serwera.

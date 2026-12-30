@@ -1,0 +1,1 @@
+Oryginalny wygląd planszy 1 z 10. Ustala siatkę dziesięciu stanowisk, widoczność pięciu lampek, wyróżnienie odpowiadającego i finalistów oraz czytelny układ dla 1920×1080 i telefonu. Respektuje ustawienie ograniczonego ruchu.

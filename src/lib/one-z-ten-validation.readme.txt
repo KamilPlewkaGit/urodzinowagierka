@@ -1,0 +1,1 @@
+Wąski schemat Zod dla poleceń quizu. Waliduje rewizję, dziesięć różnych ID, czynność, czasy 1–60 s i rozmiar dodatkowej puli. Uprawnienia i faktyczne przejścia sprawdzają trasa, reguły i warstwa bazy.

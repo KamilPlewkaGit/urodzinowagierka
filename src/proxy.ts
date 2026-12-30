@@ -7,6 +7,9 @@ export function proxy(request: NextRequest) {
   } catch {
     return NextResponse.next();
   }
+  if (/^\/+1z10(?:\/|$)/i.test(path)) {
+    return NextResponse.json({ error: "Nie znaleziono zasobu." }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
   if (/^\/+(?:the floor|floor)(?:\/|$)/i.test(path) &&
       !/^\/the floor\/(?:[^/.][^/]*\/)*[^/.][^/]*\.(?:avif|gif|jpe?g|png|webp)$/i.test(path)) {
     return NextResponse.json({ error: "Nie znaleziono zasobu." }, { status: 404, headers: { "Cache-Control": "no-store" } });

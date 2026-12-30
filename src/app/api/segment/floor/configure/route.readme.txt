@@ -1,13 +1,1 @@
-File: `src/app/api/segment/floor/configure/route.ts`
-
-Purpose and responsibilities: Selects exactly two different teams for the current The Floor category and opens its betting phase.
-
-Important exports, inputs, and outputs: Admin-only `POST(request)` validates `{ teamAId, teamBId }` and returns Polish 400, 403, 409, or 500 errors as appropriate.
-
-Dependencies: Next Route Handler APIs, Floor team configuration validation, opaque sessions, and `database.ts`.
-
-Backend/database interactions: Calls `configureTheFloorDuel`, which locks setup state and persists the two team sides with reset team clocks.
-
-Implementation details: The client cannot select a player, reuse the same team on both sides, alter category data, or bypass the persisted setup stage.
-
-Zapisuje parę i losową kolejność kluczy tylko w bieżącym pojedynku, po walidacji sesji i drużyn.
+Zweryfikowany prowadzący przesyła eventId aktualnego pojedynku, dwa różne ID drużyn i categoryId z katalogu. Zapis wymaga etapu przygotowań i co najmniej jednej poprawnej karty. Utrwala nazwę, wersję i kolejność kart, otwiera zakłady i pozostawia zegary gotowe do osobnego startu.

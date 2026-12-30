@@ -5,3 +5,5 @@ Wspólne kontrakty migawki. The Floor podaje czas serwera i gotowość zasobów.
 `goldChallenge` i `goldSix` mają odrębne fazy i rewizje. Pola rundy i oczekujący numer są częścią stanu serwerowego. Wynik rozliczenia `goldSix` może zawierać `pointsPerHit`. Starszy wynik bez tej wartości liczy 1 punkt za głos.
 
 Runda z zakładami przekazuje stawkę zapisaną przy otwarciu. Publiczny kontrakt sesji rozróżnia obserwatora bez identyfikatora gracza.
+
+Migawka 1 z 10 importuje kontrakt projekcji z one-z-ten-types. The Floor podaje stabilną wersję zestawu, wersję wczytywania i opcjonalny katalog kontrolny prowadzącego. Pole odpowiedzi publicznej jest obecne po odsłonięciu.

@@ -16,6 +16,7 @@ const segmentNumerals: Record<SegmentId, string> = {
   sport: "III",
   melodia: "V",
   pojedynki: "VI",
+  "one-z-ten": "VII",
   familiada: "VIII",
   "gold-challenge": "IX A",
   "gold-six": "IX B",

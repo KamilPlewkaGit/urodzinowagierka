@@ -1,0 +1,1 @@
+Serwer wczytuje UTF-8 bezpośrednio z public/1z10/1_z_10_pytania_104.json. Sprawdza count 104, komplet treści, niepowtarzalne dodatnie ID, 18 kategorii i kodowanie. Udostępnia indeks po ID, listę kategorii, sumę kontrolną pliku i uwagi do przeglądu prowadzącego. Nie przepisuje treści źródła.

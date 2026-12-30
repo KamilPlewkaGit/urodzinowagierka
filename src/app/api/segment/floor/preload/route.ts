@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
-import { reportTheFloorPreload } from "@/lib/database";
+import { getActiveFloorManifest, reportTheFloorPreload } from "@/lib/database";
 import { getTheFloorPreloadManifest } from "@/lib/floor-content";
 import { getRequestSession, SESSION_COOKIE } from "@/lib/session";
 
@@ -18,8 +18,10 @@ const reportSchema = z.object({
 export async function GET(request: NextRequest) {
   const session = await getRequestSession(request);
   if (!session) return NextResponse.json({ error: "Sesja wygasła." }, { status: 401 });
-  const manifest = await getTheFloorPreloadManifest();
-  const payload = session.role === "observer" ? { ...manifest, labels: {}, issues: [] } : manifest;
+  const catalog = request.nextUrl.searchParams.get("katalog") === "1";
+  if (catalog && session.role !== "admin") return NextResponse.json({ error: "Tylko prowadzący może sprawdzić cały katalog." }, { status: 403 });
+  const manifest = catalog ? await getTheFloorPreloadManifest() : await getActiveFloorManifest();
+  const payload = manifest && session.role !== "admin" ? { ...manifest, labels: {}, issues: [] } : manifest;
   return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
 }
 

@@ -31,3 +31,5 @@ Punkty drużyn pokazują klasyfikację ogólną. Potwierdzenie restartu The Floo
 Panel korekt punktacji pojawia się przy rozliczonych zdarzeniach POJEDYNKÓW, głównych wyzwań SPORT, Familiady i złotych gier. Po zapisie lub konflikcie panel odświeża migawkę. Potwierdzenia restartu POJEDYNKÓW, SPORT i Familiady opisują usunięcie punktów wyliczanych z ich wyników.
 
 Potwierdzenie restartu FINAŁU opisuje odjęcie punktów i, po rozliczeniu nagrody, odwrócenie zapisanych transferów.
+
+Segment VII otwiera konsolę 1 z 10 i odczytuje migawkę co sekundę. Punkt w ogólnej klasyfikacji pojawia się po zatwierdzeniu zwycięzcy. Do rozliczenia służy osobne polecenie w konsoli.

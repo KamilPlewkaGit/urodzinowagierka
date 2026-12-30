@@ -1,12 +1,12 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { setTimeout } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 
 const freePort = createServer().listen(0, "127.0.0.1");
@@ -42,7 +42,7 @@ function assertPointChanges(before, after, changes = {}) {
   }
 }
 
-test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, async (t) => {
+test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 180_000 }, async (t) => {
   const child = spawn(process.execPath, ["--require", fixture, next, "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: { ...process.env, DATABASE_URL: "postgresql://fixture:fixture@local-fixture.invalid/game", OBSERVER_PASSWORD: "hasło-testowe-widowni" },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -55,6 +55,22 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     if (await fetch(origin).then((r) => r.ok).catch(() => false)) break;
     await setTimeout(200);
   }
+
+  const browserModule = process.env.GAME_TEST_BROWSER_MODULE;
+  const browser = browserModule
+    ? await (await import(pathToFileURL(browserModule).href)).chromium.launch({
+      executablePath: process.env.GAME_TEST_BROWSER_EXECUTABLE || undefined,
+    })
+    : null;
+  if (browser) t.after(() => browser.close());
+  const browserPage = async (cookie, viewport, path) => {
+    const context = await browser.newContext({ viewport });
+    const [name, value] = cookie.split("=");
+    await context.addCookies([{ name, value, url: origin }]);
+    const page = await context.newPage();
+    await page.goto(origin + path);
+    return page;
+  };
 
   const admin = cookieOf(await post("/api/admin/login", undefined, { password: "admin" }));
   async function fixtureQuery(query, params = []) {
@@ -121,7 +137,7 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
   assert.deepEqual((await status()).teamScores.map(({ teamId }) => teamId), teams);
   await post("/api/game/start", admin);
   assertTeamNames(await (await request("/lobby?widok=zetony", { cookie: playerCookie })).text(), "Punktacja");
-  for (const segmentId of ["solenizant", "the-floor", "sport", "melodia", "pojedynki", "familiada", "gold-challenge", "gold-six", "alkoholicy", "finale"]) {
+  for (const segmentId of ["solenizant", "the-floor", "sport", "melodia", "pojedynki", "one-z-ten", "familiada", "gold-challenge", "gold-six", "alkoholicy", "finale"]) {
     await setSegment(segmentId);
     assert.equal((await status(observer)).game.activeSegment, segmentId);
     const observerHtml = await (await request("/obserwator", { cookie: observer })).text();
@@ -134,19 +150,19 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
   await t.test("The Floor – materiały, gotowość, zegar, prywatne odpowiedzi i rozliczenie", async () => {
     await setSegment("the-floor");
     const player = roster.emerald[0];
-    const manifest = await (await request("/api/segment/floor/preload", { cookie: admin })).json();
+    const manifest = await (await request("/api/segment/floor/preload?katalog=1", { cookie: admin })).json();
     assert.deepEqual(manifest.issues, []);
     const observerManifest = await (await request("/api/segment/floor/preload", { cookie: observer })).json();
-    assert.deepEqual(observerManifest.urls, manifest.urls);
-    assert.deepEqual(observerManifest.labels, {});
+    assert.equal(observerManifest, null);
+    await request("/api/segment/floor/preload?katalog=1", { cookie: observer, status: 403 });
     assert.equal(manifest.urls.length, new Set(manifest.urls).size);
     assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith("Politycy")).length, 50);
     assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith("Lokalne miejsca")).length, 49);
-    assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith("Loga")).length, 34);
+    assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith("Logotypy")).length, 34);
     const newCategories = [
       ["o-nich-bylo-glosno-w-2026", "O nich było głośno w 2026"],
-      ["podaj-nazwe-panstwa-na-podstawie-charakterystycznego-budynku-osoby-miejsca-lub-flagi", "Podaj nazwę państwa na podstawie charakterystycznego budynku, osoby, miejsca lub flagi"],
-      ["podaj-nazwe-panstwa-ktorego-stolice-widzisz", "Podaj nazwę państwa, którego stolicę widzisz"],
+      ["podaj-nazwe-panstwa-na-podstawie-charakterystycznego-budynku-osoby-miejsca-lub-flagi", "Państwa po obrazach"],
+      ["podaj-nazwe-panstwa-ktorego-stolice-widzisz", "Państwa po stolicach"],
     ];
     for (const [, name] of newCategories) {
       assert.equal(Object.values(manifest.labels).filter((label) => label.startsWith(name + ",")).length, 30);
@@ -175,18 +191,53 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
       assert.ok(answer >= 0 && (operator !== "×" || Math.max(a, b) <= 10));
     }
     const host = randomUUID(), remote = randomUUID(), disconnected = randomUUID();
-    const report = (cookie, deviceId, decoded) => post("/api/segment/floor/preload", cookie, { deviceId, version: manifest.version, decoded, failed: [] });
+    let selected = null;
+    const report = (cookie, deviceId, decoded) => post("/api/segment/floor/preload", cookie,
+      { deviceId, version: selected?.version ?? null, decoded, failed: [] });
+    const configureFloor = async (categoryId, expected, chooseInBrowser) => {
+      const current = (await status()).theFloor.currentDuel;
+      assert.equal((await status(observer)).theFloor.content, null);
+      if (chooseInBrowser) await chooseInBrowser();
+      else await move("floor", "configure", { eventId: current.id, teamAId: "royal", teamBId: "ruby", categoryId }, expected);
+      if (expected) return;
+      selected = await (await request("/api/segment/floor/preload", { cookie: admin })).json();
+      const publicManifest = await (await request("/api/segment/floor/preload", { cookie: observer })).json();
+      assert.equal(selected.version, publicManifest.version);
+      assert.deepEqual(selected.urls, publicManifest.urls);
+      assert.deepEqual(publicManifest.labels, {});
+      assert.ok(selected.urls.length < manifest.urls.length);
+      assert.equal((await status(observer)).theFloor.currentDuel.categoryVersion, selected.version);
+      await report(admin, host, selected.urls.length);
+    };
     await post("/api/segment/floor/preload", observer, { deviceId: randomUUID(), version: manifest.version, decoded: 0, failed: [] }, 403);
     await report(player.cookie, remote, 0);
     await report(roster.onyx[4].cookie, disconnected, 0);
-    await report(admin, host, manifest.urls.length);
     const before = await status();
     await move("floor", "start");
     const originalCategories = ["znajome-twarze", "lokalne-miejsca", "loga", "od-tylu", "dzialania", "rebusy", "politycy"];
     const categoryIds = [...originalCategories, ...newCategories.map(([id]) => id)];
-    assert.deepEqual((await status()).theFloor.duels.map(({ categoryId }) => categoryId), categoryIds);
+    assert.deepEqual((await status()).theFloor.categories.map(({ id }) => id).sort(), categoryIds.sort());
+    assert.ok((await status()).theFloor.duels.every(({ categoryId }) => !categoryId));
     await fixtureQuery("DELETE FROM the_floor_duels WHERE sequence >= 7");
-    await move("floor", "configure", { teamAId: "royal", teamBId: "ruby" });
+    await move("floor", "configure", { teamAId: "royal", teamBId: "ruby" }, 400);
+    await configureFloor("brak-kategorii", 409);
+    await configureFloor("znajome-twarze", undefined, browser && (async () => {
+      const page = await browserPage(admin, { width: 1280, height: 900 }, "/admin");
+      const confirm = page.getByRole("button", { name: "Zatwierdź kategorię i otwórz zakłady" });
+      assert.ok(await confirm.isDisabled());
+      await page.getByRole("group", { name: "Wybierz pierwszą drużynę" }).getByRole("button", { name: /Asy z Rękawa/ }).click();
+      await page.getByRole("group", { name: "Wybierz drugą drużynę" }).getByRole("button", { name: /Królowie Blefu/ }).click();
+      assert.ok(await confirm.isDisabled());
+      await page.getByLabel("Szukaj kategorii").fill("znajome");
+      assert.equal(await page.getByRole("group", { name: "Konkurencja na ten pojedynek" }).getByRole("button").count(), 1);
+      await page.getByRole("button", { name: /Znajome twarze/ }).click();
+      const saved = page.waitForResponse((response) => response.url().endsWith("/api/segment/floor/configure"));
+      await confirm.click();
+      assert.equal((await saved).status(), 200);
+      await page.context().close();
+    }));
+    const faces = JSON.parse(await readFile("public/the floor/znajome-twarze/znane_twarze_z_obrazami.json", "utf8"));
+    assert.equal(selected.urls.length, faces.items.length);
     assert.equal(units((await status()).theFloor.currentDuel.betStake), 40000n);
     await move("floor", "bet", { targetTeamId: "royal" }, 403, observer);
     await move("floor", "bet", { targetTeamId: "royal" }, 409, roster.ruby[0].cookie);
@@ -210,7 +261,7 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     assert.match(bettingHtml, /8 żetonów wypłaty/);
     for (const team of ["royal", "ruby"]) assert.ok(bettingHtml.includes(`Stawiam na ${teamNames[team]}</button>`));
     await move("floor", "start-duel", { deviceId: host }, 409);
-    await report(player.cookie, remote, manifest.urls.length);
+    await report(player.cookie, remote, selected.urls.length);
     await post("/api/auth/logout", roster.onyx[4].cookie);
     const rejoin = await post("/api/auth/register", undefined, { nickname: roster.onyx[4].nickname, teamId: "onyx" });
     roster.onyx[4].cookie = cookieOf(rejoin);
@@ -223,11 +274,41 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     assert.equal(publicFirst.content.adminAnswer, undefined);
     assert.equal((await status(observer)).theFloor.content.adminAnswer, undefined);
     assert.equal((await status(observer)).theFloor.currentDuel.viewerBetTargetTeamId, null);
-    assert.ok(first.content.adminAnswer);
+    const face = faces.items.find(({ name }) => name === first.content.adminAnswer);
+    assert.ok(face, "Klucz należy do wybranej kategorii");
+    const faceBody = Buffer.from(await (await request(first.content.prompt.url)).arrayBuffer());
+    assert.deepEqual(faceBody, Buffer.from(face.image.split(",")[1], "base64"));
+    assert.ok(selected.urls.includes(first.content.prompt.url));
+    await move("floor", "advance", { action: "reveal", eventId: first.currentDuel.id, itemIndex: first.currentDuel.itemIndex }, 403, player.cookie);
+    await move("floor", "advance", { action: "reveal", eventId: first.currentDuel.id, itemIndex: first.currentDuel.itemIndex });
+    assert.equal((await status(observer)).theFloor.content.revealedAnswer, first.content.adminAnswer);
+    const floorHtml = await (await request("/obserwator", { cookie: observer })).text();
+    assert.match(floorHtml, /floor-prompt-frame/);
+    const styles = await readFile("src/app/globals.css", "utf8");
+    assert.ok(/\.floor-prompt-frame\s*\{[^}]*block-size:/.test(styles));
+    const tvPages = browser ? await Promise.all([
+      browserPage(observer, { width: 1920, height: 1080 }, "/obserwator"),
+      browserPage(observer, { width: 390, height: 844 }, "/obserwator"),
+    ]) : [];
+    const readFloorLayout = async (page, url) => {
+      await page.waitForFunction((expected) => {
+        const image = document.querySelector('.floor-prompt-image[data-visible="true"]');
+        return image?.getAttribute("src") === expected && image.naturalWidth > 0;
+      }, url);
+      const frame = await page.locator(".floor-prompt-frame").boundingBox();
+      const clocks = await page.locator(".floor-duelists-live").boundingBox();
+      const scroll = await page.evaluate(() => window.scrollY);
+      return { frame, clocks, scroll };
+    };
+    const previousLayouts = await Promise.all(tvPages.map((page) => readFloorLayout(page, first.content.prompt.url)));
     await move("floor", "advance", { action: "correct" });
     const second = (await status(player.cookie)).theFloor;
     assert.equal(second.currentDuel.activeTeamId, "ruby");
     assert.notEqual(second.content.prompt.url, first.content.prompt.url);
+    assert.equal(second.content.revealedAnswer, undefined);
+    assert.ok(selected.urls.includes(second.content.prompt.url));
+    assert.deepEqual(await Promise.all(tvPages.map((page) => readFloorLayout(page, second.content.prompt.url))), previousLayouts);
+    await Promise.all(tvPages.map((page) => page.context().close()));
     for (let pass = 0; pass < 15 && (await status()).theFloor.stage === "live"; pass++) await move("floor", "advance", { action: "pass" });
     const finish = { eventId: first.currentDuel.id, winnerTeamId: "royal" };
     await move("floor", "end", finish);
@@ -270,10 +351,10 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
 
     for (const [categoryId, itemCount] of [["lokalne-miejsca", 49], ["loga", 34]]) {
       await move("floor", "next");
-      assert.deepEqual((await status()).theFloor.duels.map((duel) => duel.categoryId), categoryIds);
-      await move("floor", "configure", { teamAId: "royal", teamBId: "ruby" });
-      await report(admin, host, manifest.urls.length);
-      await report(player.cookie, remote, manifest.urls.length);
+      assert.equal((await status()).theFloor.currentDuel.categoryId, "");
+      assert.ok((await status()).theFloor.categories.some(({ id }) => id === "znajome-twarze"));
+      await configureFloor(categoryId);
+      await report(player.cookie, remote, selected.urls.length);
       await move("floor", "start-duel", { deviceId: host });
       const duel = (await status()).theFloor;
       assert.equal(duel.currentDuel.categoryId, categoryId);
@@ -303,9 +384,8 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
       ...newCategories.map(([id]) => [id, "image"]),
     ]) {
       await move("floor", "next");
-      await move("floor", "configure", { teamAId: "royal", teamBId: "ruby" });
-      await report(admin, host, manifest.urls.length);
-      await report(player.cookie, remote, manifest.urls.length);
+      await configureFloor(categoryId);
+      await report(player.cookie, remote, selected.urls.length);
       await move("floor", "start-duel", { deviceId: host });
       const { content, currentDuel } = (await status()).theFloor;
       assert.equal(currentDuel.categoryId, categoryId);
@@ -324,6 +404,19 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     const restarted = await status();
     assert.deepEqual(restarted.teamScores, before.teamScores);
     assert.deepEqual(restarted.players, settled.players);
+    await move("floor", "start");
+    for (let round = 0; round < 2; round++) {
+      await configureFloor("dzialania");
+      await report(player.cookie, remote, 0);
+      await move("floor", "start-duel", { deviceId: host });
+      const { id } = (await status()).theFloor.currentDuel;
+      await fixtureQuery("UPDATE the_floor_duels SET turn_started_at = NOW() - INTERVAL '1 minute' WHERE id = $1", [id]);
+      await move("floor", "timeout");
+      await move("floor", "end", { eventId: id, winnerTeamId: "royal" });
+      await move("floor", "next");
+    }
+    assert.deepEqual((await status()).theFloor.duels.slice(0, 3).map(({ categoryId }) => categoryId), ["dzialania", "dzialania", ""]);
+    await move("floor", "restart");
   });
 
   await t.test("Pojedynki – cztery punkty, korekta, ponowienia i rozliczenia zakładów", async () => {
@@ -774,6 +867,311 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 120_000 }, as
     await six("correct-number", { number: 6 });
     assertPointChanges(correctedFirst, await status());
     assert.deepEqual((await status()).players, after.players);
+  });
+
+  await t.test("1 z 10 – bank, dziesięć stanowisk, pięć szans, nominacje, przyciski i rozliczenie", async () => {
+    await setSegment("one-z-ten");
+    const path = "public/1z10/1_z_10_pytania_104.json";
+    const source = await readFile(path);
+    const canonical = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(source));
+    const queryBank = async (search = "") => (await request("/api/segment/one-z-ten" + search, { cookie: admin })).json();
+    const bank = await queryBank();
+    assert.equal(bank.path, path);
+    assert.equal(bank.count, 104);
+    assert.equal(bank.version, createHash("sha256").update(source).digest("hex"));
+    const ids = "1,61,62,63,64,65,66,67,101,102,103,104,68,69,70,71,72,73,95,96,75,76,77,78,79,80,81,82,83,98,91,3,4,14,84,87,89,16,17,18,19,21,22,23,24,37,42,43,48,58,60,28,29,32,34,35,36,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152".split(",").map(Number);
+    assert.deepEqual(bank.items.map(({ id }) => id), ids);
+    assert.equal(new Set(ids).size, 104);
+    assert.deepEqual(bank.items.map(({ review, ...item }) => item), canonical.items);
+    assert.equal(bank.categories.length, 18);
+    assert.equal(bank.items.filter(({ answer }) => answer.trim()).length, 104);
+    assert.deepEqual((await queryBank("?id=126")).items[0].notes, canonical.items.find(({ id }) => id === 126).notes);
+    assert.equal((await queryBank("?q=Ferran%20Torres")).items[0].id, 58);
+    assert.equal((await queryBank("?q=Artemis")).items[0].id, 137);
+    assert.ok((await queryBank("?review=1")).items.some(({ id }) => id === 126));
+    const polish = "Polski sport";
+    assert.ok((await queryBank("?category=" + encodeURIComponent(polish))).items.every(({ category }) => category === polish));
+    await request("/1z10/1_z_10_pytania_104.json", { status: 404 });
+    for (const cookie of [observer, playerCookie]) await request("/api/segment/one-z-ten", { cookie, status: 403 });
+
+    const seats = [roster.royal[0], roster.ruby[0], roster.emerald[0], roster.onyx[0], roster.royal[1],
+      roster.ruby[1], roster.emerald[1], roster.onyx[1], roster.royal[2], roster.ruby[2]];
+    const [a, opener, , , , , , b, c, eliminated] = seats;
+    const correctBet = roster.emerald[2];
+    const wrongBet = roster.onyx[2];
+    const before = await status();
+    const act = (action, data = {}, options) => command("one-z-ten", "quiz", action, data, options);
+    const state = async (cookie) => (await status(cookie)).quiz;
+    const buzz = async (cookie, options = {}) => {
+      const current = await state();
+      return act("buzz", { windowId: options.windowId ?? current.buzzerWindowId }, { cookie, revision: options.revision });
+    };
+    const submitted = seats.map(({ id }) => id);
+    await act("configure", { playerIds: [...submitted.slice(0, 9), a.id] }, { expected: 400 });
+    await act("configure", { playerIds: submitted.slice(0, 9) }, { expected: 400 });
+    await act("configure", { playerIds: submitted }, { cookie: observer, expected: 403 });
+    await act("configure", { playerIds: submitted });
+    assert.deepEqual((await state()).contestants.map(({ id, lives }) => [id, lives]), submitted.map((id) => [id, 5]));
+    const [{ queue }] = await fixtureQuery("SELECT quiz_state->'queue' AS queue FROM game_state WHERE id = 1");
+    assert.deepEqual([...queue].sort((a, b) => a - b), [...ids].sort((a, b) => a - b));
+    assert.notDeepEqual(queue, ids);
+    assert.equal((await state(observer)).queue, undefined);
+    const runId = (await state()).runId;
+    await act("open-betting");
+    await act("bet", { runId, target: a.id }, { cookie: observer, expected: 403 });
+    await act("bet", { runId, target: a.id }, { cookie: admin, expected: 403 });
+    await act("bet", { runId, target: a.id }, { cookie: b.cookie, expected: 409 });
+    const bets = await Promise.all([
+      act("bet", { runId, target: a.id }, { cookie: correctBet.cookie, expected: [200, 409] }),
+      act("bet", { runId, target: a.id }, { cookie: correctBet.cookie, expected: [200, 409] }),
+    ]);
+    assert.deepEqual(bets.map(({ status }) => status).sort(), [200, 409]);
+    await act("bet", { runId, target: b.id }, { cookie: wrongBet.cookie });
+    assert.equal((await state(observer)).bet, null);
+    assert.equal(total(await status()) + 80000n, total(before));
+    await act("close-betting");
+    await act("start");
+    await act("open-betting", {}, { expected: 409 });
+    const used = new Set();
+    const draw = async (respondent) => {
+      await act("show");
+      const quiz = await state();
+      const { id } = quiz.question;
+      assert.ok(!used.has(id), "Pytanie nie może wrócić do kolejki");
+      if (used.size < queue.length) assert.equal(id, queue[used.size]);
+      used.add(id);
+      if (respondent !== undefined) assert.equal(quiz.respondent, respondent);
+      return quiz;
+    };
+    const judge = (verdict) => act("judge", { verdict });
+    const nominate = (playerId) => act("nominate", { playerId });
+    const advance = () => act("advance");
+    const answer = async (id, verdict) => { await draw(id); await judge(verdict); await advance(); };
+
+    for (let index = 0; index < 20; index++) {
+      const current = seats[index % 10];
+      const shown = await draw(current.id);
+      if (index === 0) {
+        const [publicQuiz, tv] = await Promise.all([state(a.cookie), state(observer)]);
+        assert.deepEqual(publicQuiz.question, tv.question);
+        for (const visible of [publicQuiz, tv]) {
+          assert.equal(visible.admin, undefined);
+          assert.equal(visible.question.revealedAnswer, undefined);
+          assert.deepEqual(Object.keys(visible.question).sort(), ["category", "id", "question"]);
+        }
+        const html = await (await request("/obserwator", { cookie: observer })).text();
+        assert.equal((html.match(/aria-label="Szanse 5 z 5"/g) ?? []).length, 10);
+        assert.doesNotMatch(html, /Prowadzenie gry|ZGŁASZAM SIĘ|Odsłoń odpowiedź/);
+        await act("timer-settings", { response: 8, nomination: 7, buzzer: 6 });
+        await act("start-timer");
+        const timer = (await state()).timer;
+        assert.equal(timer.kind, "answer");
+        assert.ok(timer.endsAt > Date.now());
+        await act("stop-timer");
+        await judge("timeout");
+        assert.equal((await state()).contestants[0].lives, 4);
+        await act("reveal");
+        assert.equal((await state(observer)).question.revealedAnswer, shown.admin.answer);
+        await act("undo");
+        assert.equal((await state()).contestants[0].lives, 5);
+        assert.equal((await state()).firstCount, 0);
+        const rejoin = await post("/api/auth/register", undefined, { nickname: a.nickname, teamId: "onyx" });
+        assert.equal((await state(cookieOf(rejoin))).question.id, shown.question.id);
+      }
+      await judge(current.id === eliminated.id || index === 0 ? "wrong" : "correct");
+      if (index === 18) assert.equal((await state()).stage, "first");
+      await advance();
+    }
+    const second = await state();
+    assert.equal(second.firstCount, 20);
+    assert.equal(second.stage, "second");
+    assert.deepEqual(second.contestants.map(({ lives }) => lives), [4, 5, 5, 5, 5, 5, 5, 5, 5, 3]);
+    assert.ok(second.contestants[9].eliminated);
+    assert.equal(second.respondent, a.id);
+    await answer(a.id, "wrong");
+    await answer(opener.id, "correct");
+    assert.deepEqual((await state()).nominations, submitted.slice(5, 9));
+    await act("nominate", { playerId: seats[2].id }, { expected: 409 });
+    await nominate(b.id);
+    await answer(b.id, "wrong");
+    assert.equal((await state()).controller, opener.id);
+    await nominate(a.id);
+    await answer(a.id, "correct");
+    await act("start-timer");
+    assert.equal((await state()).timer.kind, "nominate");
+    await act("nomination-timeout");
+    assert.equal((await state()).controller, opener.id);
+    await nominate(a.id);
+    await answer(a.id, "correct");
+
+    for (const target of seats.slice(1, 7)) {
+      let lives = (await state()).contestants.find(({ id }) => id === target.id).lives;
+      while (lives > 0) {
+        if (target === seats[6] && lives === 1) {
+          while ((await state()).admin.remaining > 40) {
+            const controller = (await state()).controller;
+            const respondent = controller === a.id ? b : a;
+            await nominate(respondent.id);
+            await answer(respondent.id, "correct");
+          }
+        }
+        await nominate(target.id);
+        await draw(target.id);
+        await judge("wrong");
+        lives--;
+        const contestant = (await state()).contestants.find(({ id }) => id === target.id);
+        assert.equal(contestant.lives, lives);
+        assert.equal(contestant.eliminated, lives === 0);
+        if (target === seats[6] && lives === 0) break;
+        await advance();
+      }
+    }
+    const carried = (await state()).contestants.filter(({ eliminated }) => !eliminated);
+    assert.deepEqual(carried.map(({ id }) => id), [a.id, b.id, c.id]);
+    await advance();
+    const final = await state();
+    assert.equal(final.stage, "third");
+    assert.deepEqual(final.contestants.filter(({ finalist }) => finalist).map(({ id, lives, points }) => [id, lives, points]),
+      carried.map(({ id, lives }) => [id, 5, lives]));
+
+    await draw();
+    await act("open-buzz");
+    await act("start-timer");
+    assert.equal((await state()).timer.kind, "buzz");
+    const lifeBeforeRace = (await state()).contestants.find(({ id }) => id === a.id).lives;
+    await act("stop-buzz");
+    await act("no-buzz");
+    await advance();
+    assert.equal((await state()).contestants.find(({ id }) => id === a.id).lives, lifeBeforeRace);
+
+    await draw();
+    await act("open-buzz");
+    const { revision, buzzerWindowId: windowId } = await state();
+    await act("start-timer");
+    assert.notEqual((await state()).revision, revision);
+    assert.ok((await state(a.cookie)).mayBuzz);
+    const phone = browser ? await browserPage(a.cookie, { width: 390, height: 844 }, "/lobby?widok=segment") : null;
+    const finalTv = browser ? await browserPage(observer, { width: 1920, height: 1080 }, "/obserwator") : null;
+    if (phone && finalTv) {
+      const buzzButton = phone.getByRole("button", { name: "ZGŁASZAM SIĘ" });
+      await buzzButton.waitFor({ state: "visible" });
+      assert.ok((await buzzButton.boundingBox()).height >= 44);
+      const lights = finalTv.getByRole("img", { name: "Szanse 5 z 5" });
+      assert.equal(await lights.count(), 3);
+      assert.equal(await finalTv.getByRole("list", { name: "Stanowiska zawodników" }).getByRole("listitem").count(), 10);
+      assert.equal(await finalTv.getByRole("button", { name: "ZGŁASZAM SIĘ" }).count(), 0);
+      assert.ok(await finalTv.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    }
+    await buzz(seats[1].cookie, { windowId, revision });
+    assert.equal((await state()).step, "buzz");
+    const buzzes = await Promise.all([buzz(a.cookie, { windowId, revision }), buzz(b.cookie, { windowId, revision })]);
+    assert.equal((await Promise.all(buzzes.map((res) => res.json()))).filter(({ accepted }) => accepted).length, 1);
+    if (phone && finalTv) {
+      await phone.getByRole("button", { name: "ZGŁASZAM SIĘ" }).waitFor({ state: "hidden" });
+      await Promise.all([phone.context().close(), finalTv.context().close()]);
+    }
+    const firstBuzz = (await state(observer)).buzzerWinner;
+    assert.ok([a.id, b.id].includes(firstBuzz));
+    await judge("wrong");
+    assert.equal((await state()).contestants.find(({ id }) => id === firstBuzz).lives, 4);
+    await act("undo");
+    assert.equal((await state()).contestants.find(({ id }) => id === firstBuzz).lives, 5);
+    await judge("correct");
+    assert.equal((await state()).contestants.find(({ id }) => id === firstBuzz).points,
+      carried.find(({ id }) => id === firstBuzz).lives + 10);
+    await advance();
+    while ((await state()).controller === null) {
+      await draw();
+      await act("open-buzz");
+      await buzz(a.cookie);
+      await judge("correct");
+      await advance();
+    }
+    assert.equal((await state()).controller, a.id);
+    assert.equal((await state()).contestants[0].buzzerCorrect, 3);
+    const aBeforeSelf = (await state()).contestants[0].points;
+    await act("self");
+    await answer(a.id, "correct");
+    assert.equal((await state()).contestants[0].points, aBeforeSelf + 20);
+    await nominate(b.id);
+    await answer(b.id, "wrong");
+    assert.equal((await state()).controller, a.id);
+    await nominate(b.id);
+    await answer(b.id, "correct");
+    assert.equal((await state()).controller, b.id);
+    await act("self");
+    const self = await draw(b.id);
+    await judge("wrong");
+    await act("open-buzz");
+    assert.equal((await state(b.cookie)).mayBuzz, true);
+    await buzz(a.cookie);
+    assert.equal((await state()).question.id, self.question.id);
+    await judge("correct");
+    await advance();
+    assert.equal((await state()).controller, a.id);
+
+    while ((await state()).finalCount < 39) {
+      await act("self");
+      await answer(a.id, "correct");
+    }
+    assert.equal((await state()).admin.remaining, 0);
+    await act("self");
+    await act("show", {}, { expected: 409 });
+    await act("add-questions", { items: [canonical.items[0]] }, { expected: 409 });
+    const extra = { id: 90001, category: "Próba", question: "Pytanie z dodatkowej puli testowej?", answer: "Odpowiedź testowa" };
+    await act("add-questions", { items: [extra] }, { cookie: a.cookie, expected: 403 });
+    await act("add-questions", { items: [extra] });
+    assert.equal((await draw(a.id)).question.id, extra.id);
+    await judge("correct");
+    const last = await state();
+    assert.equal(last.finalCount, 40);
+    await advance();
+    const result = await state();
+    assert.equal(result.stage, "result");
+    assert.deepEqual(result.winnerOptions, [a.id]);
+    for (const contestant of result.contestants.filter(({ finalist }) => finalist)) {
+      assert.equal(contestant.points, last.contestants.find(({ id }) => id === contestant.id).points + 10 * contestant.lives);
+    }
+    const [{ seen }] = await fixtureQuery("SELECT quiz_state->'used' AS seen FROM game_state WHERE id = 1");
+    assert.deepEqual(seen, [...used]);
+    await act("show", {}, { expected: 409 });
+    await act("confirm", { playerId: b.id }, { expected: 409 });
+    await act("confirm", { playerId: a.id });
+    await act("confirm", { playerId: a.id }, { expected: 409 });
+    const confirmed = await status();
+    assertPointChanges(before, confirmed, { royal: 1 });
+
+    const setBalance = (player, tokens) => post("/api/admin/players/chips", admin, { playerId: player.id, tokens });
+    const oldTokens = confirmed.players.find(({ id }) => id === opener.id).tokens;
+    await setBalance(opener, "0");
+    const unfunded = await status();
+    await act("settle", {}, { expected: 409 });
+    assert.deepEqual((await status()).players, unfunded.players);
+    await setBalance(opener, oldTokens);
+    const settleRevision = (await state()).revision;
+    const settlements = await Promise.all([act("settle", {}, { expected: [200, 409], revision: settleRevision }),
+      act("settle", {}, { expected: [200, 409], revision: settleRevision })]);
+    assert.deepEqual(settlements.map(({ status }) => status).sort(), [200, 409]);
+    const settled = await status(correctBet.cookie);
+    assert.equal(settled.quiz.stage, "settled");
+    assert.equal(settled.quiz.winner, a.id);
+    assert.equal(units(settled.quiz.bet.payout), 80000n);
+    assert.equal(balance(settled, correctBet) - balance(before, correctBet), 40000n);
+    assert.equal(balance(settled, wrongBet) - balance(before, wrongBet), -40000n);
+    const recipients = before.players.filter(({ teamId }) => teamId === a.teamId).sort((left, right) => left.id - right.id);
+    const funding = new Map(seats.slice(1).map(({ id }, index) => [id, index < 4 ? 4445n : 4444n]));
+    for (const player of before.players.filter(({ id }) => id !== correctBet.id && id !== wrongBet.id)) {
+      const recipient = recipients.findIndex(({ id }) => id === player.id);
+      const count = BigInt(recipients.length);
+      const incoming = recipient < 0 ? 0n : 40000n / count + (BigInt(recipient) < 40000n % count ? 1n : 0n);
+      assert.equal(balance(settled, player) - balance(before, player), incoming - (funding.get(player.id) ?? 0n), player.nickname);
+    }
+    assertPointChanges(before, settled, { royal: 1 });
+    assert.equal(total(settled), total(before));
+    await setSegment("finale");
+    await setSegment("one-z-ten");
+    assert.equal((await state(observer)).winner, a.id);
+    assert.ok((await (await request("/obserwator", { cookie: observer })).text()).includes(a.nickname));
   });
 
   await t.test("Pełny reset usuwa punkty i pozwala rozpocząć niezależną grę", async () => {

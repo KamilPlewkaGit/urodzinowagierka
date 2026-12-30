@@ -12,9 +12,11 @@ export async function POST(request: NextRequest) {
   let body: unknown;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Wymagane jest poprawne ciało żądania." }, { status: 400 }); }
   const parsed = theFloorDuelConfigurationSchema.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Nieprawidłowy wybór drużyn." }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Wybierz dwie różne drużyny i zatwierdź kategorię bieżącego pojedynku." }, { status: 400 });
   try {
-    if (!(await configureTheFloorDuel(parsed.data))) return NextResponse.json({ error: "Nie można teraz zatwierdzić tych drużyn." }, { status: 409 });
+    const status = await configureTheFloorDuel(parsed.data);
+    if (status === "no-items") return NextResponse.json({ error: "Ta kategoria nie ma żadnych poprawnych kart. Wybierz kategorię z gotowymi kartami." }, { status: 409 });
+    if (status !== "configured") return NextResponse.json({ error: "Nie można teraz zatwierdzić wyboru drużyn i kategorii." }, { status: 409 });
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Nie udało się ustawić pojedynku The Floor", error);

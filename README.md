@@ -1,6 +1,6 @@
 # The Grand Table
 
-The Grand Table is a polished, casino-inspired multiplayer team game. A participant selects one of four teams, receives 100 virtual chips, and opens a live dashboard. A separately authenticated administrator controls SOLENIZANT, The Floor, SPORT, JAKA TO MELODIA?, POJEDYNKI, FAMILIADA, NAJDZIELNIEJSZY ZAWODNIK, SZCZĘŚLIWA SZÓSTKA, ALKOHOLICY, and FINAŁ, manages available segments, resets/restarts explicit state, inspects players, sets an exact player balance, and safely deactivates a player.
+The Grand Table is a polished, casino-inspired multiplayer team game. A participant selects one of four teams, receives 100 virtual chips, and opens a live dashboard. A separately authenticated administrator controls SOLENIZANT, The Floor, SPORT, JAKA TO MELODIA?, POJEDYNKI, 1 Z 10, FAMILIADA, NAJDZIELNIEJSZY ZAWODNIK, SZCZĘŚLIWA SZÓSTKA, ALKOHOLICY, and FINAŁ, manages available segments, resets/restarts explicit state, inspects players, sets an exact player balance, and safely deactivates a player.
 
 The application handles registration and sessions, team points, virtual chips, administrator controls, and the listed segments. It contains no real-money functions or player-submitted answers.
 
@@ -16,6 +16,7 @@ Browser client
   ├─ GET  /api/game/state (4 sec) ──► Authenticated Neon snapshot (players + chips + game/segment/scores)
   ├─ POST /api/segment/solenizant/* ──► Admin-only stage and scoring writes
   ├─ POST /api/segment/floor/* ───────► Floor team selection, betting, timer and result writes
+  ├─ GET/POST /api/segment/one-z-ten ──► Bank dla prowadzącego, przebieg, przyciski i zakłady
   ├─ POST /api/segment/familiada ─────► Familiada admin actions, player buzzes and match bets
   ├─ POST /api/segment/gold-challenge ─► Admin commands, player nominations and number votes for the two gold segments
   ├─ POST /api/segment/alkoholicy ────► Alkoholicy admin actions and player bets
@@ -27,7 +28,7 @@ Browser client
                                     Neon PostgreSQL
 ```
 
-Polling every four seconds, and every second while The Floor is active, needs no separate WebSocket service and works reliably in a Vercel serverless deployment. The state endpoint is explicitly non-cacheable. Each snapshot reads the stages, scores, rosters, and balances from one consistent database view.
+Polling every four seconds, and every second while The Floor or 1 z 10 is active, needs no separate WebSocket service and works reliably in a Vercel serverless deployment. The state endpoint is explicitly non-cacheable. Each snapshot reads the stages, scores, rosters, and balances from one consistent database view.
 
 ## Panel gracza
 
@@ -56,7 +57,7 @@ Nazwy używane we wszystkich widokach pochodzą ze wspólnej konfiguracji `src/l
 
 Na stronie głównej wybierz **Zaloguj jako obserwator** lub wpisz login `obserwator`. W prywatnej konfiguracji hasło to `obserwator`. Ustaw własne hasło w serwerowej zmiennej `OBSERVER_PASSWORD` na publicznym wdrożeniu. Login jest zarezerwowany w rejestracji. Serwer wystawia niejawne ciasteczko sesji z rolą `observer`, bez rekordu zawodnika, drużyny i salda.
 
-Strona `/obserwator` weryfikuje rolę i pokazuje aktywną planszę oraz punktację wszystkich drużyn. **Pełny ekran** otwiera tryb transmisji. Po odświeżeniu ekran wczytuje stan prowadzącego. Jedno odpytywanie `GET /api/game/state?widok=obserwator` co cztery sekundy (co sekundę w The Floor) przekazuje pytania, ujawnione odpowiedzi i potwierdzone wyniki. Przy krótkiej przerwie ekran zachowuje ostatnią migawkę i ponawia odczyt.
+Strona `/obserwator` weryfikuje rolę i pokazuje aktywną planszę oraz punktację wszystkich drużyn. **Pełny ekran** otwiera tryb transmisji. Po odświeżeniu ekran wczytuje stan prowadzącego. Jedno odpytywanie `GET /api/game/state?widok=obserwator` co cztery sekundy (co sekundę w The Floor i 1 z 10) przekazuje pytania, ujawnione odpowiedzi i potwierdzone wyniki. Przy krótkiej przerwie ekran zachowuje ostatnią migawkę i ponawia odczyt.
 
 Serwer dopuszcza wyłącznie odczyt publicznej migawki oraz materiałów The Floor. Zapisy gry wymagają zweryfikowanej roli prowadzącego lub gracza, zgodnie z akcją. Klucze odpowiedzi, podglądy rozliczeń i prywatne typy pozostają poza migawką obserwatora. Obserwator pobiera te same grafiki bez raportowania gotowości.
 
@@ -76,7 +77,8 @@ Serwer dopuszcza wyłącznie odczyt publicznej migawki oraz materiałów The Flo
 ├── .gitignore
 ├── AGENTS.md                            # Mandatory instructions for coding agents
 ├── README.md                            # This system overview
-├── public/the floor/                        # The Floor ordered JSON and images
+├── public/the floor/                    # Katalog JSON i grafiki The Floor
+├── public/1z10/1_z_10_pytania_104.json   # Bank organizatora dla 1 z 10
 ├── next.config.ts
 ├── next.config.readme.txt
 ├── next-env.d.ts
@@ -128,6 +130,8 @@ Every source file has a neighboring `.readme.txt` file. Read the focused file do
 
 Segment VIII adds `src/app/api/segment/familiada/route.ts`, the server-only `src/lib/familiada.ts` rules and questions, and `src/components/familiada-screen.tsx`, `familiada-admin-controls.tsx` and `familiada.module.css` for the Polish views. Each has its own matching documentation file.
 
+Segment VII dodaje `src/lib/one-z-ten*.ts`, `src/app/api/segment/one-z-ten/route.ts` i plansze `src/components/one-z-ten-*`. Korzysta ze wspólnej migawki, istniejących sesji i klasyfikacji.
+
 The final segment adds `src/app/api/segment/finale/route.ts`, the server-only `src/lib/finale.ts`, and `src/components/finale-screen.tsx`, `finale-admin-controls.tsx` and `finale.module.css`, each with matching documentation.
 
 Najdzielniejszy zawodnik and Szczęśliwa szóstka share `src/app/api/segment/gold-challenge/route.ts` and have separate screens and control panels in the `src/components/gold-challenge-*` modules. ALKOHOLICY uses its own `src/app/api/segment/alkoholicy/route.ts`. Their server rules live in `src/lib/gold-challenge.ts` and `src/lib/alkoholicy.ts`. Player forms share `src/components/segment-command.ts` to submit commands and refresh the snapshot.
@@ -142,7 +146,8 @@ Najdzielniejszy zawodnik and Szczęśliwa szóstka share `src/app/api/segment/go
 | `src/lib/database.ts` | Neon queries, schema bootstrap/migration, mapping, constraints, rejoining, game/segment/player-admin reads, and authoritative writes and settlement for all segments, including Familiada buzzer arbitration and match wagers. |
 | `src/lib/session.ts` | Creation/verification of database-backed opaque HttpOnly session cookies; never imported by client code. |
 | `src/lib/validation.ts` | Shared server input schemas for segments, including the Familiada command contract, navigation, exact decimal balance, and player removal. |
-| `src/lib/floor-content.ts` | Server-side catalog, content addresses and preload manifest from `public/the floor/`. |
+| `src/lib/floor-content.ts` | Katalog serwerowy, walidacja kart, adresy grafik i manifest wybranej kategorii. |
+| `src/lib/one-z-ten.ts` / `src/lib/one-z-ten-bank.ts` | Reguły, filtrowanie odpowiedzi według roli i walidacja oryginalnego banku. |
 | `src/lib/familiada.ts` | Server-only ordered question bank, gameplay transitions and role-specific snapshot projection. |
 | `src/lib/finale.ts` | Server-only qualification rules, four ordered questions, transitions, and answer projection. |
 | `src/lib/alkoholicy.ts` / `src/lib/gold-challenge.ts` | Server rules for the two Alkoholicy games and role-specific nomination and reward previews for the gold challenge. |
@@ -168,7 +173,7 @@ Chip balances are represented as server decimal strings in the API snapshot and 
 
 ### `game_state`
 
-There is exactly one current game row (`id = 1`). It has `status` (`waiting` or `started`), nullable `started_at`, and `active_segment` (`solenizant`, `the-floor`, `sport`, `melodia`, `pojedynki`, `familiada`, `gold-challenge`, `gold-six`, `alkoholicy`, or `finale`). It stores independent segment stages. SPORT has a main-challenge sequence (0–7) and bonus sequence (0–1). Melodia has a song sequence (0–4), a winner and a settlement timestamp. Pojedynki has a duel sequence (0–3). Familiada, ALKOHOLICY, Najdzielniejszy zawodnik, Szczęśliwa szóstka and FINAŁ each store a JSONB progress document with a UUID revision in `game_state`. Switching segments preserves saved progress.
+There is exactly one current game row (`id = 1`). It has `status` (`waiting` or `started`), nullable `started_at`, and `active_segment` (`solenizant`, `the-floor`, `sport`, `melodia`, `pojedynki`, `one-z-ten`, `familiada`, `gold-challenge`, `gold-six`, `alkoholicy`, or `finale`). It stores independent segment stages. SPORT has a main-challenge sequence (0–7) and bonus sequence (0–1). Melodia has a song sequence (0–4), a winner and a settlement timestamp. Pojedynki has a duel sequence (0–3). Familiada, ALKOHOLICY, Najdzielniejszy zawodnik, Szczęśliwa szóstka and FINAŁ each store a JSONB progress document with a UUID revision in `game_state`. Switching segments preserves saved progress.
 
 ### `solenizant_team_scores`
 
@@ -186,7 +191,7 @@ Each row is uniquely keyed by question index. Inserting this row, incrementing s
 
 ### `the_floor_duels`
 
-The Floor stores one duel slot per discovered category, with a zero-based integer `sequence`, a text `category_id`, stage, two competing team IDs, an active team ID, a shuffled list of stable item IDs, the current position, both team timer bases, a server turn timestamp, winning team, and one-time settlement timestamp. The client derives the display countdown from the stored timer and timestamp. Every timer action locks the current duel and recalculates time in PostgreSQL using `NOW()`. Migration widens the sequence and category ID columns and preserves existing duel positions and results.
+The Floor zapisuje numer kolejności, wybraną kategorię z nazwą i wersją treści, dwie drużyny, losową kolejność poprawnych kart, pozycję, znaczniki czasu, wynik i rozliczenie. PostgreSQL odmierza 45 sekund dla każdej drużyny i odejmuje 3 sekundy za pas. Trzy dodatkowe kolumny przechowują nazwę i wersję wyboru oraz stan odsłonięcia odpowiedzi. Dawne rozpoczęte i rozliczone pojedynki zachowują zapisane kategorie, kolejność i wyniki.
 
 Zatwierdzone i rozliczone zwycięstwo daje drużynie 1 punkt w klasyfikacji ogólnej. Dotyczy to także zapisanych wcześniej rozliczonych pojedynków. Restart The Floor usuwa wyniki i punkty tego segmentu oraz zwraca oczekujące stawki. Zaksięgowane wypłaty pozostają w saldach.
 
@@ -211,9 +216,9 @@ Zatwierdzenie wyniku przez `POST /api/segment/floor/end` wymaga `{ eventId, winn
 
 ### Treści i gotowość The Floor
 
-Serwer wyszukuje pliki JSON rekurencyjnie w `public/the floor/` i tworzy po jednym pojedynku na kategorię. Identyczne kopie tej samej kategorii tworzą jeden pojedynek. Zapisane identyfikatory i kolejność dotychczasowych kategorii są zachowane. Przy przejściu po rozliczonym pojedynku serwer dopisuje nowe kategorie na koniec otwartego segmentu. Przy zatwierdzaniu drużyn losuje kolejność kart danego zestawu i zapisuje ich identyfikatory. Wszystkie ekrany widzą bieżące pytanie, a odpowiedź otrzymuje zweryfikowany administrator. Zapisane pojedynki Loga i Lokalnych miejsc zachowują kolejność pozostałych kart po usunięciu pozycji z katalogu. Kategoria Loga zawiera 34 karty po usunięciu Dior, Zara, Porsche i DHL.
+Serwer wyszukuje wszystkie zestawy JSON w `public/the floor/`. Dwie identyczne kopie składają się na jedną pozycję w katalogu. W każdym pojedynku wybierz dwie drużyny, wyszukaj kategorię i naciśnij **Zatwierdź kategorię i otwórz zakłady**. Można ponownie wybrać tę samą kategorię w innym pojedynku. Obowiązuje dotychczasowa liczba pojedynków wynikająca z rozmiaru katalogu. Prowadzący widzi typ zestawu, liczbę poprawnych kart i problemy ze źródłami. Puste zestawy mają zablokowane zatwierdzenie. Błędne karty są pomijane z ostrzeżeniem według ID. Karty z gotowego zestawu losują się raz przy zatwierdzeniu wyboru. **Odsłoń odpowiedź** publikuje klucz bieżącej karty bez zmiany zegara lub tury.
 
-`GET /api/segment/floor/preload` zwraca wersjonowaną listę unikatowych grafik. Każdy klient wczytuje i dekoduje do czterech naraz. Adresy identyczne z tymi używanymi w grze mają identyfikator skrótu treści i używają pamięci podręcznej przeglądarki. `POST /api/segment/floor/preload` zapisuje obecność karty, postęp i błędy w `floor_device_presence`. Obecność wygasa po 30 sekundach bez raportu. Serwer wpuszcza do pojedynku, gdy urządzenie prowadzącego i wszystkie obecne urządzenia graczy zgłosiły dekodowanie całego aktualnego katalogu. Dołączające urządzenia też rozpoczynają wczytywanie. Panel prowadzącego pokazuje postęp i błędy według kategorii oraz ID pozycji. Ponowienie wczytuje wyłącznie brakujące zasoby.
+`POST /api/segment/floor/configure` wymaga `eventId`, `teamAId`, `teamBId` i `categoryId`. `GET /api/segment/floor/preload` zwraca wersjonowany manifest wybranego zestawu. Parametr `katalog=1` udostępnia diagnostykę całego katalogu prowadzącemu. Klienci dekodują do czterech zdjęć równocześnie i korzystają z tych samych adresów przy zmianie karty. Obecność w `floor_device_presence` wygasa po 30 sekundach. **Rozpocznij pojedynek** wymaga gotowości urządzenia prowadzącego i wszystkich obecnych urządzeń graczy dla aktualnej wersji zestawu. Obserwator pobiera obrazy w trybie odczytu.
 
 W trakcie pojedynku wspólna rama obrazu i tekstu zachowuje stały rozmiar dla danego układu ekranu. Następny obraz używa adresu z manifestu i pojawia się po zdekodowaniu. Poprzedni obraz może pozostać widoczny maksymalnie przez 250 ms, potem ramę wypełnia komunikat o wczytywaniu lub błędzie. Postęp wczytywania katalogu dla gracza jest dostępny poza aktywną planszą także w trakcie pojedynku.
 
@@ -370,6 +375,32 @@ The sixth segment has focused protected routes: administrator-only `start`, `con
 - **Audited manual balances:** An exact chip balance change is server validated, uses `NUMERIC(20,4)`, records before/after/delta atomically, and is the only current operation allowed to add or remove virtual chips from the total.
 - **Future expansion seam:** Add a dedicated fixed-question module, focused database service functions, new admin-only Route Handlers, then client components for a future segment. Keep chips and game state mutations server-owned and extend the snapshot contract deliberately.
 
+## Segment VII – 1 z 10 – podsumowanie 2026 roku
+
+W panelu prowadzącego wybierz **1 z 10 – podsumowanie 2026 roku**, obsadź dziesięć stanowisk różnymi aktywnymi graczami z reprezentacją wszystkich czterech drużyn i naciśnij **Zatwierdź skład**. Prowadzący może otworzyć zakłady przed etapem I. Polecenia faz gry chroni rewizja, a odświeżenie wczytuje postęp z Neon.
+
+1. **Etap I** to dwa przejścia przez kolejność 1–10. Każdy zaczyna z pięcioma szansami. Błąd lub brak odpowiedzi zużywa jedną szansę. Awans wymaga co najmniej jednej poprawnej odpowiedzi, niezależnie od liczby świecących lampek. Po 20 ocenach zawodnicy, którzy awansowali, przechodzą dalej z 4 albo 5 szansami. Gdy zakwalifikowało się mniej niż troje, prowadzący może cofnąć ostatnią ocenę lub zakończyć grę ze zwrotem stawek.
+2. **Etap II** zaczyna od najniższego pozostałego numeru. Pierwsza poprawna odpowiedź daje prawo wskazania aktywnego przeciwnika z miejsc 6–10. Jeżeli nie ma tam żadnego dostępnego przeciwnika, prowadzący może wybrać spośród pozostałych. Poprawna odpowiedź przekazuje prawo wskazania. Po błędzie wskazanego odpowiadającego prawo zachowuje ostatni prowadzący. Brak wskazania odejmuje szansę i przywraca prawo poprzedniemu aktywnemu zawodnikowi z poprawną odpowiedzią albo wznawia kolejność stanowisk. Zero szans eliminuje, a trójka przechodzi do finału.
+3. **Etap III** zapisuje szanse z końca etapu II jako punkty początkowe i daje każdemu finaliście pięć nowych szans. Trzy trafienia na przycisku pozwalają wybierać odpowiadającego. Poprawna odpowiedź daje 10 punktów, wskazanie samego siebie 20. Po błędzie przy odpowiedzi na siebie prowadzący otwiera przyciski wszystkim nadal grającym finalistom dla tego samego pytania. Po pierwszym rozstrzygnięciu przez przeżycie zwycięzca może kontynuować sam po 10 punktów za poprawną odpowiedź. Po 40 pytaniach serwer dolicza 10 punktów za każdą zachowaną szansę, do 50. Wygrywa jedyny pozostały zawodnik albo lider punktów przy kilku ocalałych. Prowadzący rozstrzyga remis spośród liderów.
+
+Prowadzący ustawia czasy odpowiedzi, wskazania i zgłoszenia. Zegar startuje na polecenie i pokazuje upływ czasu. Oceny, zamknięcie przycisków i decyzja o braku zgłoszenia należą do prowadzącego. Pierwsze uprawnione zgłoszenie przyjmuje baza pod blokadą i sprawdza identyfikator otwartego okna. Włączenie zegara nie zmienia tego identyfikatora. Cofnięcie ostatniej oceny przywraca całe rozstrzygnięcie i szanse do chwili następnego pytania lub potwierdzenia przejścia dalej. Gracze i widownia otrzymują klucz bieżącego pytania dopiero po naciśnięciu **Odsłoń odpowiedź**.
+
+### Bank i przegląd prowadzącego
+
+Jedyny plik kanoniczny to `public/1z10/1_z_10_pytania_104.json`. Serwer odczytuje oryginalny UTF-8 i sprawdza pole `count`, 104 niepuste pary, unikatowe ID i 18 kategorii. **Przejrzyj bank i klucz organizatora** umożliwia wyszukiwanie po ID, kategorii, tekście i odpowiedzi. `GET /api/segment/one-z-ten` wymaga sesji prowadzącego i obsługuje parametry `id`, `q`, `category` i `review=1`. Zestaw uwag znajduje się w module serwerowym, obok reguł odczytu. Suma kontrolna pliku przypina kolejkę do wersji użytej przy zatwierdzeniu składu.
+
+Pula 104 pytań może się skończyć w długim etapie II. **Pula pytań** pokazuje liczbę pozostałych pozycji. Prowadzący może wkleić i zatwierdzić tablicę dodatkowych pytań z polami `id`, `category`, `question`, `answer` i opcjonalnymi `notes`. Serwer sprawdza powtórzone ID i treść, po czym dopisuje nowe pozycje do końca trwałej kolejki tego wystąpienia. Wyczerpanie puli zatrzymuje odsłanianie pytań do chwili zatwierdzenia dodatkowych. Przegląd treści i wybrane źródła opisuje [raport banku 1 z 10](public/1z10/README.md).
+
+Next.js Proxy odpowiada 404 pod ścieżką `/1z10/` przed obsługą plików statycznych. Plik pozostaje w katalogu `public/` zgodnie z wymaganiem organizatora. Przy wdrożeniu sprawdź odpowiedź 404 na publicznym adresie, także po zmianie CDN. Bezpośrednie wystawienie katalogu `public/` przez osobną usługę statyczną pomija Proxy i udostępnia źródło z kluczem. Ślad wdrożeniowy Next.js zapewnia odczyt przez kod serwerowy.
+
+### Żetony, punkty i trwałość
+
+Każdy aktywny gracz spoza dziesiątki i z zapisanego składu uprawnionych może postawić raz 4 wirtualne żetony na jednego zawodnika. Trafienie oznacza zwrot 4 i zysk 4. Dziewięciu pozostałych zawodników dzieli koszt zysków według stanowiska. Suma nietrafionych stawek trafia do zapisanych członków drużyny zwycięzcy według ID. Reszta podziału wynosi po 0,0001 żetonu. Potwierdzenie zwycięzcy raz przyznaje jego drużynie 1 punkt ogólny. Prowadzący oddzielnie uruchamia **Rozlicz żetony**. Brak pokrycia albo przekroczone saldo blokują całą operację. Panel pokazuje graczy z niedoborem, umożliwiając uzgodnioną korektę w istniejącym panelu sald i ponowne rozliczenie.
+
+`game_state.quiz_state` zapisuje rozgrywkę, migawkę uprawnionych, kolejkę, zużyte ID, decyzje etapów, czas i zwycięzcę. `quiz_revision` chroni zapisy operacji, `quiz_bets` rezerwę stawek i ich wynik, a `quiz_chip_transfers` zaksięgowane zmiany sald. Nowe kolumny i tabele powstają automatycznie przy pierwszym odczycie bazy. `POST /api/segment/one-z-ten` przyjmuje `{ revision, command }`. Tylko gracze wykonują `bet` i `buzz`, a prowadzący wykonuje pozostałe polecenia. Pełny reset gry czyści bieżące dane quizu. Przejście do innego segmentu i powrót zachowują zapisany postęp.
+
+[Regulamin TVP](https://s.v3.tvp.pl/repository/attachment/f/e/b/feb6565895b3051a3a7e84f080ae61da1252589872842.pdf)
+
 ## Segment VIII – FAMILIADA
 
 ### Mecze i zakłady
@@ -483,7 +514,7 @@ Rozliczenie zapisuje w `game_state.finale_state.chipReward` identyfikator równy
 
 ## Testy integracyjne
 
-Po `npm run build` uruchom `npm run test:game`. Testy startują lokalny build z jednorazową bazą PostgreSQL w PGlite i nie modyfikują bazy z `.env.local`. Obejmują dostęp do widoków wszystkich segmentów, zasoby i gotowość The Floor, rozliczenia zapisanych stawek 2, 4, 8 i 10 żetonów, historyczne wypłaty, punktację, obie złote gry, remis Kalamburów oraz sześciopytaniowy finał z nagrodą i jej odwróceniem.
+Po `npm run build` uruchom `npm run test:game`. Testy startują lokalny build z jednorazową bazą PostgreSQL w PGlite. Pokrywają wszystkie etapy 1 z 10, limit pytań, bank i rozliczenia. Ustaw `GAME_TEST_BROWSER_MODULE` na ścieżkę do `index.mjs` z Playwright Core, żeby dołączyć testy układu TV i telefonu oraz wyboru kategorii. `GAME_TEST_BROWSER_EXECUTABLE` może wskazywać zainstalowany Chrome albo Chromium. Obejmują dostęp do widoków wszystkich segmentów, zasoby i gotowość The Floor, rozliczenia zapisanych stawek 2, 4, 8 i 10 żetonów, historyczne wypłaty, punktację, obie złote gry, remis Kalamburów oraz sześciopytaniowy finał z nagrodą i jej odwróceniem.
 
 ## Documentation maintenance
 

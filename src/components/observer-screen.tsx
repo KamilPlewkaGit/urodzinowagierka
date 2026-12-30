@@ -5,6 +5,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useFloorPreload } from "@/components/floor-preload";
 import { ActiveSegment, useGameSession } from "@/components/game-session";
 import { GOLD_CHALLENGE_TITLE, GOLD_SIX_TITLE, getSegmentNumber, TEAMS } from "@/lib/constants";
+import { QUIZ_TITLE } from "@/lib/one-z-ten-types";
 import { THE_FLOOR_TITLE } from "@/lib/floor";
 import { MELODIA_TITLE } from "@/lib/melodia";
 import { POJEDYNKI_TITLE } from "@/lib/pojedynki";
@@ -19,6 +20,7 @@ const segmentNames: Record<SegmentId, string> = {
   sport: SPORT_TITLE,
   melodia: MELODIA_TITLE,
   pojedynki: POJEDYNKI_TITLE,
+  "one-z-ten": QUIZ_TITLE,
   familiada: "Familiada",
   "gold-challenge": GOLD_CHALLENGE_TITLE,
   "gold-six": GOLD_SIX_TITLE,
@@ -49,6 +51,8 @@ function confirmedWinner(snapshot: GameSnapshot) {
       if (alkoholicy.stage === "charades-results" && alkoholicy.charadesLeaders.length === 1) return alkoholicy.charadesLeaders[0];
       if (["duel-result", "results", "completed"].includes(alkoholicy.stage)) return alkoholicy.duelHistory[alkoholicy.duelIndex]?.winner;
       return null;
+    case "one-z-ten":
+      return snapshot.quiz.contestants.find(({ id }) => id === snapshot.quiz.winner)?.teamId;
     case "finale":
       return finale.overallWinner ?? finale.question?.winner;
     default:
@@ -65,7 +69,8 @@ export function ObserverScreen({ initialSnapshot }: { initialSnapshot: GameSnaps
   const started = status === "started";
   const winner = started ? confirmedWinner(snapshot) : null;
   const floorActive = started && activeSegment === "the-floor" && snapshot.theFloor.stage !== "results";
-  useFloorPreload(floorActive, false, { readOnly: true });
+  useFloorPreload(floorActive && snapshot.theFloor.preloadVersion !== null, false,
+    { readOnly: true, version: snapshot.theFloor.preloadVersion });
 
   useEffect(() => {
     function onFullscreenChange() {
