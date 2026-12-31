@@ -71,7 +71,7 @@ function requireQuiz(condition: unknown, message = "Ta czynność jest niedostę
   if (!condition) throw new QuizConflict(message);
 }
 
-export async function makeTeamQuiz(teamIds: [TeamId, TeamId], roster: QuizMember[]): Promise<StoredTeamQuiz> {
+export async function makeTeamQuiz(teamIds: TeamId[], roster: QuizMember[]): Promise<StoredTeamQuiz> {
   const bank = await getQuizBank().catch(() => { throw new QuizConflict("Sprawdź plik banku pytań. Wymagane są 104 poprawne pytania i 18 kategorii."); });
   const queue = bank.items.map(({ id }) => id);
   for (let index = queue.length - 1; index > 0; index--) {
@@ -467,9 +467,10 @@ export function quizSnapshot(
 export async function changeTeamQuiz(state: StoredTeamQuiz, command: QuizCommand, now: number): Promise<StoredTeamQuiz> {
   const next = structuredClone(state);
   const { play } = next;
+  const isLegacyDuel = play.teams.length === 2;
   switch (command.action) {
     case "open-betting":
-      requireQuiz(play.stage === "ready");
+      requireQuiz(isLegacyDuel && play.stage === "ready", "Zakłady są dostępne tylko w zapisanym pojedynku dwóch drużyn.");
       play.stage = "betting";
       break;
     case "close-betting":
@@ -522,23 +523,34 @@ export async function changeTeamQuiz(state: StoredTeamQuiz, command: QuizCommand
     case "advance": {
       requireQuiz(play.step === "review");
       next.undo = null;
-      if (play.teams.some(({ lives }) => lives === 0)) {
+      const survivors = play.teams.filter(({ lives }) => lives > 0);
+      const respondingIndex = play.teams.findIndex(({ id }) => id === play.respondingTeamId);
+      const respondingTeam = play.teams[respondingIndex];
+      requireQuiz(respondingTeam);
+      if (!isLegacyDuel && respondingTeam.lives === 0) respondingTeam.place = survivors.length + 1;
+      if (survivors.length === 1) {
         play.stage = "result";
         play.step = null;
         play.respondingTeamId = null;
       } else {
-        play.respondingTeamId = play.teams.find(({ id }) => id !== play.respondingTeamId)!.id;
+        const order = [...play.teams.slice(respondingIndex + 1), ...play.teams.slice(0, respondingIndex)];
+        const nextTeam = order.find(({ lives }) => lives > 0);
+        requireQuiz(nextTeam);
+        play.respondingTeamId = nextTeam.id;
         play.step = "question";
         play.turn = null;
       }
       break;
     }
-    case "confirm":
-      requireQuiz("teamId" in command && play.stage === "result" &&
-        play.teams.some(({ id, lives }) => id === command.teamId && lives > 0), "Zatwierdź drużynę, która zachowała życia.");
-      play.winnerTeamId = command.teamId;
+    case "confirm": {
+      requireQuiz("teamId" in command && play.stage === "result");
+      const winner = play.teams.find(({ id, lives }) => id === command.teamId && lives > 0);
+      requireQuiz(winner, "Zatwierdź drużynę, która zachowała życia.");
+      if (!isLegacyDuel) winner.place = 1;
+      play.winnerTeamId = winner.id;
       play.stage = "confirmed";
       break;
+    }
     case "settle":
       requireQuiz(play.stage === "confirmed");
       play.stage = "settled";
@@ -548,7 +560,7 @@ export async function changeTeamQuiz(state: StoredTeamQuiz, command: QuizCommand
       await addQuestions(next, command.items);
       break;
     default:
-      throw new QuizConflict("Ta czynność jest niedostępna w pojedynku drużyn.");
+      throw new QuizConflict("Ta czynność jest niedostępna w grze drużynowej.");
   }
   return next;
 }
@@ -563,7 +575,8 @@ export function teamQuizSnapshot(
     mode: "teams", revision, serverTime, runId: state?.runId ?? null, stage: play?.stage ?? "setup", step: play?.step ?? null,
     teams: play?.teams ?? [], respondingTeamId: play?.respondingTeamId ?? null, winnerTeamId: play?.winnerTeamId ?? null,
     timer: play?.timer ?? null, verdict: play?.turn?.verdict ?? null, question: publicQuestion(play?.turn),
-    mayBet: !bet && play?.stage === "betting" && Boolean(viewer && !play.teams.some(({ id }) => id === viewer.teamId)),
+    mayBet: !bet && play?.stage === "betting" && play.teams.length === 2 &&
+      Boolean(viewer && !play.teams.some(({ id }) => id === viewer.teamId)),
     bet,
     ...(isAdmin ? { admin: {
       ...quizAdmin(state, betCount, bankError),

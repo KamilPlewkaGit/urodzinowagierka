@@ -6,15 +6,15 @@ import { useSegmentCommand } from "@/components/segment-command";
 import { formatChips } from "@/lib/chips";
 import { getTeam } from "@/lib/constants";
 import type { GameSnapshot, Session } from "@/lib/types";
-import { QUIZ_CONTESTANTS, QUIZ_FINAL_LIMIT, QUIZ_LIVES, QUIZ_TITLE, type IndividualQuizSnapshot, type QuizBet, type QuizSnapshot, type QuizStage, type QuizVerdict } from "@/lib/one-z-ten-types";
+import { QUIZ_CONTESTANTS, QUIZ_FINAL_LIMIT, QUIZ_LIVES, QUIZ_TEAM_REWARDS, QUIZ_TITLE, type IndividualQuizSnapshot, type QuizBet, type QuizSnapshot, type QuizStage, type QuizVerdict } from "@/lib/one-z-ten-types";
 import type { QuizCommand } from "@/lib/one-z-ten-validation";
 import styles from "@/components/one-z-ten.module.css";
 
 export const quizStageLabel: Record<QuizStage, string> = {
-  setup: "Wybór drużyn", ready: "Skład zatwierdzony", betting: "Zakłady otwarte", closed: "Zakłady zamknięte", live: "Pojedynek trwa",
+  setup: "Wybór drużyn", ready: "Skład zatwierdzony", betting: "Zakłady otwarte", closed: "Zakłady zamknięte", live: "Gra trwa",
   first: "Etap I · kwalifikacje", second: "Etap II · wskazania", third: "Etap III · finał",
   "qualification-blocked": "Kwalifikacje zakończone", result: "Potwierdzenie wyniku", confirmed: "Zwycięzca potwierdzony",
-  settled: "Rozliczono zakłady", void: "Gra zakończona bez wyniku",
+  settled: "Rozliczenie zakończone", void: "Gra zakończona bez wyniku",
 };
 
 const verdictLabels: Record<QuizVerdict, string> = {
@@ -39,14 +39,18 @@ export function QuizClock({ timer, serverTime }: Pick<QuizSnapshot, "timer" | "s
 
 export function QuizBoard({ quiz, viewerId, tv = false }: { quiz: QuizSnapshot; viewerId?: number; tv?: boolean }) {
   if (quiz.mode === "teams") {
+    const fourTeams = quiz.teams.length === 4;
     const winner = quiz.winnerTeamId && getTeam(quiz.winnerTeamId);
+    const runnerUp = quiz.teams.find(({ place }) => place === 2);
     const respondent = quiz.respondingTeamId && getTeam(quiz.respondingTeamId);
+    const stageLabel = fourTeams && quiz.stage === "settled" ? "Nagrody wypłacone" : quizStageLabel[quiz.stage];
     return <section className={styles.board} data-tv={tv} aria-label={QUIZ_TITLE}>
       <header className={styles.header}>
-        <div><p className={styles.stage}>{quizStageLabel[quiz.stage]}</p><h1>{QUIZ_TITLE}</h1></div>
+        <div><p className={styles.stage}>{stageLabel}</p><h1>{QUIZ_TITLE}</h1></div>
       </header>
-      {quiz.teams.length > 0 && <ul className={`${styles.podiums} ${styles.teamPodiums}`} aria-label="Drużyny w pojedynku">
-        {quiz.teams.map(({ id, lives }) => {
+      {quiz.teams.length > 0 && <ul className={`${styles.podiums} ${styles.teamPodiums}`} data-four-teams={fourTeams}
+        aria-label={fourTeams ? "Drużyny w grze" : "Drużyny w pojedynku"}>
+        {quiz.teams.map(({ id, lives, place }) => {
           const team = getTeam(id);
           return <li key={id} data-active={id === quiz.respondingTeamId} data-out={lives === 0}
             style={{ "--podium-team": team.color } as CSSProperties}>
@@ -55,17 +59,23 @@ export function QuizBoard({ quiz, viewerId, tv = false }: { quiz: QuizSnapshot; 
             <div className={styles.lights} aria-hidden="true">
               {Array.from({ length: QUIZ_LIVES }, (_, life) => <i key={life} data-lit={life < lives} />)}
             </div>
+            {place && <small>{place}. miejsce</small>}
           </li>;
         })}
       </ul>}
       <div className={styles.question} aria-live="polite">
         {winner ? <>
           <p>Wygrywa</p><h2>{winner.name}</h2><p>+1 punkt w klasyfikacji ogólnej</p>
+          {runnerUp && <>
+            <p>1. miejsce · +{QUIZ_TEAM_REWARDS.first} żetonów na gracza</p>
+            <p>2. miejsce · {getTeam(runnerUp.id).name} · +{QUIZ_TEAM_REWARDS.second} żetonów na gracza</p>
+            {quiz.stage === "confirmed" && <p>Oczekujemy na wypłatę nagród</p>}
+          </>}
         </> : quiz.stage === "result" ? <h2>Czekamy na zatwierdzenie zwycięzcy</h2> :
           quiz.question ? <>
             <p>{quiz.question.category}</p><h2>{quiz.question.question}</h2>
             {quiz.question.revealedAnswer && <p className={styles.reveal}>{quiz.question.revealedAnswer}</p>}
-          </> : <h2>{quiz.stage === "setup" ? "Czekamy na wybór drużyn" :
+          </> : <h2>{quiz.stage === "setup" ? "Czekamy na ustalenie kolejności drużyn" :
             quiz.step === "question" ? "Czekamy na pytanie" : "Czekamy na rozpoczęcie gry"}</h2>}
         {respondent && <div className={styles.activity}>
           <strong>Odpowiada drużyna {respondent.name}</strong>

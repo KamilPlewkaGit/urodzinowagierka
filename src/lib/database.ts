@@ -6,7 +6,7 @@ import { defaults, neon, type NeonQueryPromise } from "@neondatabase/serverless"
 
 import { getQuizBank } from "@/lib/one-z-ten-bank";
 import { changeQuiz, changeTeamQuiz, makeTeamQuiz, QuizConflict, quizSnapshot, teamQuizSnapshot, type StoredQuiz, type StoredTeamQuiz } from "@/lib/one-z-ten";
-import type { QuizBet } from "@/lib/one-z-ten-types";
+import { QUIZ_TEAM_REWARDS, type QuizBet } from "@/lib/one-z-ten-types";
 import type { QuizAction } from "@/lib/one-z-ten-validation";
 import { compareChipBalances } from "@/lib/chips";
 import { CHARADES_BET_STAKE, GOLD_SIX_POINTS_PER_HIT, LEGACY_DUEL_BET_STAKE, STANDARD_DUEL_BET_STAKE, STARTING_TOKENS, TEAM_IDS } from "@/lib/constants";
@@ -2825,6 +2825,7 @@ async function placeQuizBet(bettorId: number, runId: string, target: { playerId:
   const sql = database();
   const eligible = "teamId" in target ? sql`
     game.quiz_state->>'mode' = 'teams'
+    AND jsonb_array_length(game.quiz_state->'play'->'teams') = 2
     AND game.quiz_state->'play'->'teams' @> jsonb_build_array(jsonb_build_object('id', ${target.teamId}::TEXT))
     AND EXISTS (
       SELECT 1 FROM jsonb_array_elements(game.quiz_state->'roster') AS entry
@@ -2862,6 +2863,7 @@ async function settleQuiz(sql: ReturnType<typeof database>, revision: string, ne
   const individual = next.mode !== "teams" ? next.play : null;
   const winner = individual?.contestants.find(({ id }) => id === individual.winner);
   const winnerTeamId = next.mode === "teams" ? next.play.winnerTeamId : winner?.teamId;
+  const runnerUpTeamId = next.mode === "teams" ? next.play.teams.find(({ place }) => place === 2)?.id : null;
   const loserTeamId = next.mode === "teams" ? next.play.teams.find(({ id }) => id !== winnerTeamId)?.id : null;
   const payers = (individual
     ? individual.contestants.filter(({ id }) => id !== winner?.id)
@@ -2873,6 +2875,12 @@ async function settleQuiz(sql: ReturnType<typeof database>, revision: string, ne
       SELECT id FROM game_state
       WHERE id = 1 AND status = 'started' AND active_segment = 'one-z-ten' AND quiz_revision = ${revision}::UUID
         AND quiz_state->>'runId' = ${next.runId} AND quiz_state->'play'->>'stage' = ${refund ? "qualification-blocked" : "confirmed"}
+    ), placement_rewards AS (
+      SELECT p.id AS player_id, CASE WHEN p.team_id = ${winnerTeamId ?? null}::TEXT
+        THEN ${QUIZ_TEAM_REWARDS.first}::NUMERIC ELSE ${QUIZ_TEAM_REWARDS.second}::NUMERIC END AS delta
+      FROM players p CROSS JOIN candidate
+      WHERE p.active AND ${runnerUpTeamId ?? null}::TEXT IS NOT NULL
+        AND p.team_id IN (${winnerTeamId ?? null}::TEXT, ${runnerUpTeamId ?? null}::TEXT)
     ), bets AS (
       SELECT bettor_id, stake, ${correctBet} AS correct FROM quiz_bets
       WHERE run_id = ${next.runId}::UUID AND result = 'pending' AND EXISTS (SELECT 1 FROM candidate)
@@ -2895,12 +2903,15 @@ async function settleQuiz(sql: ReturnType<typeof database>, revision: string, ne
       UNION ALL
       SELECT bettor_id, CASE WHEN ${refund} THEN stake ELSE 2 * stake END
       FROM bets WHERE ${refund} OR correct
+      UNION ALL
+      SELECT player_id, delta FROM placement_rewards
     ), allocated AS (
       SELECT player_id, SUM(delta) AS delta FROM transfers GROUP BY player_id
     ), outcome AS (
       SELECT CASE
         WHEN NOT EXISTS (SELECT 1 FROM candidate) THEN 'conflict'
-        WHEN (SELECT COALESCE(SUM(delta), 0) FROM allocated) <> (SELECT escrow FROM totals) THEN 'unbalanced'
+        WHEN (SELECT COALESCE(SUM(delta), 0) FROM allocated) <>
+          (SELECT escrow FROM totals) + (SELECT COALESCE(SUM(delta), 0) FROM placement_rewards) THEN 'unbalanced'
         WHEN EXISTS (SELECT 1 FROM allocated a LEFT JOIN players p ON p.id = a.player_id
           WHERE p.id IS NULL OR p.tokens + a.delta > 9999999999999999.9999) THEN 'limits'
         WHEN EXISTS (SELECT 1 FROM allocated a JOIN players p ON p.id = a.player_id WHERE p.tokens + a.delta < 0) THEN 'insufficient'
@@ -2922,7 +2933,9 @@ async function settleQuiz(sql: ReturnType<typeof database>, revision: string, ne
     ), audited AS (
       INSERT INTO admin_actions (action, details)
       SELECT 'quiz_settlement', jsonb_build_object('runId', ${next.runId}::TEXT, 'winner', ${winner?.id ?? null}::BIGINT,
-        'winnerTeamId', ${winnerTeamId ?? null}::TEXT, 'refunded', ${refund}::BOOLEAN, 'totalStakes', (SELECT escrow FROM totals)) FROM changed
+        'winnerTeamId', ${winnerTeamId ?? null}::TEXT, 'runnerUpTeamId', ${runnerUpTeamId ?? null}::TEXT,
+        'refunded', ${refund}::BOOLEAN, 'totalStakes', (SELECT escrow FROM totals),
+        'rewardTotal', (SELECT COALESCE(SUM(delta), 0) FROM placement_rewards)) FROM changed
     )
     SELECT status, (SELECT string_agg(p.nickname, ', ' ORDER BY p.id)
       FROM players p JOIN allocated a ON p.id = a.player_id WHERE p.tokens + a.delta < 0) AS insufficient FROM outcome

@@ -6,7 +6,7 @@ import { QuizBoard } from "@/components/one-z-ten-screen";
 import { useSegmentCommand } from "@/components/segment-command";
 import { getTeam, TEAMS } from "@/lib/constants";
 import type { GameSnapshot } from "@/lib/types";
-import { QUIZ_FINAL_LIMIT, QUIZ_LIVES, type IndividualQuizSnapshot, type QuizQuestion, type TeamQuizSnapshot } from "@/lib/one-z-ten-types";
+import { QUIZ_FINAL_LIMIT, QUIZ_LIVES, QUIZ_TEAM_REWARDS, type IndividualQuizSnapshot, type QuizQuestion, type TeamQuizSnapshot } from "@/lib/one-z-ten-types";
 import type { QuizCommand } from "@/lib/one-z-ten-validation";
 import styles from "@/components/one-z-ten.module.css";
 
@@ -91,49 +91,45 @@ function useQuizControls(revision: string, refresh: () => Promise<void>) {
 function TeamQuizAdmin({ quiz, refresh }: { quiz: TeamQuizSnapshot; refresh: () => Promise<void> }) {
   const { send, pending, error, button } = useQuizControls(quiz.revision, refresh);
   const [first, setFirst] = useState("");
-  const [second, setSecond] = useState("");
   const admin = quiz.admin;
   if (!admin) return null;
-  const teamA = TEAMS.find(({ id }) => id === first);
-  const teamB = TEAMS.find(({ id }) => id === second);
+  const startingTeam = TEAMS.find(({ id }) => id === first);
+  const remainingTeams = TEAMS.filter(({ id }) => id !== first);
+  const isLegacyDuel = quiz.teams.length === 2;
   const winner = quiz.stage === "result" ? quiz.teams.find(({ lives }) => lives > 0) : undefined;
   const canLoad = ["ready", "betting", "closed", "live"].includes(quiz.stage);
 
   return <section className={styles.console} aria-label="Sterowanie segmentem 1 z 10">
     <QuizBoard quiz={quiz} />
     <article className={styles.tools}>
-      <h2>Prowadzenie pojedynku</h2>
-      <p>Drużyny mają po {QUIZ_LIVES} żyć i odpowiadają na zmianę. Błąd lub brak odpowiedzi odbiera jedno życie. Wygrywa drużyna, która ma jeszcze życie, gdy rywale stracą ostatnie.</p>
+      <h2>{isLegacyDuel ? "Prowadzenie pojedynku" : "Prowadzenie gry drużynowej"}</h2>
+      <p>Drużyny mają po {QUIZ_LIVES} żyć i odpowiadają po kolei. Błąd lub brak odpowiedzi odbiera jedno życie. Drużyna odpada po utracie ostatniego życia.</p>
+      {!isLegacyDuel && <p>Za 1. miejsce każdy aktywny gracz drużyny dostaje {QUIZ_TEAM_REWARDS.first} żetonów, a za 2. miejsce {QUIZ_TEAM_REWARDS.second} żetonów.</p>}
       {admin.bankError && <p role="alert" className="form-error">{admin.bankError}</p>}
       {quiz.stage === "setup" && <form onSubmit={(event) => {
         event.preventDefault();
-        if (teamA && teamB && teamA.id !== teamB.id && window.confirm("Zatwierdzić parę drużyn i wylosować kolejność pytań?")) {
-          void send({ action: "configure", teamIds: [teamA.id, teamB.id] });
+        if (startingTeam && window.confirm("Zatwierdzić kolejność czterech drużyn i wylosować pytania?")) {
+          const [second, third, fourth] = remainingTeams;
+          void send({ action: "configure", teamIds: [startingTeam.id, second.id, third.id, fourth.id] });
         }
       }}>
         <div className={styles.slots}>
           <label className="field-label">Drużyna rozpoczynająca
             <select className="text-input" value={first} required onChange={(event) => setFirst(event.target.value)}>
               <option value="">Wybierz drużynę</option>
-              {TEAMS.map(({ id, name }) => <option key={id} value={id} disabled={id === second}>{name}</option>)}
-            </select>
-          </label>
-          <label className="field-label">Druga drużyna
-            <select className="text-input" value={second} required onChange={(event) => setSecond(event.target.value)}>
-              <option value="">Wybierz drużynę</option>
-              {TEAMS.map(({ id, name }) => <option key={id} value={id} disabled={id === first}>{name}</option>)}
+              {TEAMS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
         </div>
-        <button className="gold-button" type="submit" disabled={pending || Boolean(admin.bankError) ||
-          !teamA || !teamB || teamA.id === teamB.id}>Zatwierdź drużyny</button>
+        {startingTeam && <p>Kolejność odpowiedzi · {[startingTeam, ...remainingTeams].map(({ name }) => name).join(" → ")}</p>}
+        <button className="gold-button" type="submit" disabled={pending || Boolean(admin.bankError) || !startingTeam}>Zatwierdź drużyny</button>
       </form>}
       {["ready", "betting", "closed"].includes(quiz.stage) && <div className={styles.actions}>
-        {quiz.stage === "ready" && button("Otwórz zakłady", { action: "open-betting" })}
-        {quiz.stage === "betting" && button("Zamknij zakłady", { action: "close-betting" })}
-        {button("Rozpocznij pojedynek", { action: "start" },
+        {isLegacyDuel && quiz.stage === "ready" && button("Otwórz zakłady", { action: "open-betting" })}
+        {isLegacyDuel && quiz.stage === "betting" && button("Zamknij zakłady", { action: "close-betting" })}
+        {button(isLegacyDuel ? "Rozpocznij pojedynek" : "Rozpocznij grę", { action: "start" },
           { primary: true, confirm: quiz.stage === "betting" ? "Zamknąć zakłady i rozpocząć pojedynek?" : undefined })}
-        <span>Przyjęte zakłady · {admin.betCount}</span>
+        {isLegacyDuel && <span>Przyjęte zakłady · {admin.betCount}</span>}
       </div>}
       {quiz.stage === "live" && <>
         <div className={styles.actions}>
@@ -165,8 +161,9 @@ function TeamQuizAdmin({ quiz, refresh }: { quiz: TeamQuizSnapshot; refresh: () 
       </>}
       {winner && button(`Potwierdź wygraną drużyny ${getTeam(winner.id).name} · +1 punkt`,
         { action: "confirm", teamId: winner.id }, { primary: true })}
-      {quiz.stage === "confirmed" && button("Rozlicz żetony", { action: "settle" },
-        { primary: true, confirm: "Rozliczyć przyjęte zakłady według zapisanego składu?" })}
+      {quiz.stage === "confirmed" && button(isLegacyDuel ? "Rozlicz żetony" : "Wypłać nagrody", { action: "settle" },
+        { primary: true, confirm: isLegacyDuel ? "Rozliczyć przyjęte zakłady według zapisanego składu?"
+          : "Wypłacić nagrody aktywnym graczom drużyn z pierwszego i drugiego miejsca?" })}
       {error && <p className="form-error" role="alert">{error}</p>}
     </article>
     <BankReview />

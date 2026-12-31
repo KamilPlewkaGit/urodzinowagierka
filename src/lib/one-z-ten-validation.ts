@@ -14,7 +14,11 @@ export const quizActionSchema = z.object({
   revision: z.uuid(),
   command: z.union([
     z.object({ action: z.enum(actions) }),
-    z.object({ action: z.literal("configure"), teamIds: z.tuple([teamIdSchema, teamIdSchema]).refine(([first, second]) => first !== second) }),
+    z.object({
+      action: z.literal("configure"),
+      teamIds: z.tuple([teamIdSchema, teamIdSchema, teamIdSchema, teamIdSchema])
+        .refine((ids) => new Set(ids).size === ids.length),
+    }),
     z.object({ action: z.literal("timer-settings"), response: seconds, nomination: seconds, buzzer: seconds }),
     z.object({ action: z.literal("answer-time"), response: seconds }),
     z.object({ action: z.literal("judge"), verdict: z.enum(["correct", "wrong", "timeout"]) }),

@@ -372,18 +372,18 @@ The persistent flow for each zero-based slot is `setup` → `betting` → `live`
 
 The sixth segment has focused protected routes: administrator-only `start`, `configure`, `start-duel`, `finish`, `next`, `complete`, and `restart`, and player-only `bet` under `/api/segment/pojedynki/*`. The finish request uses the duel's `eventId` from the snapshot. Corrections also use the duel's `scoreRevision` as `correctionRevision`. The four-second snapshot poll shows each player their own wager. Restart refunds pending Pojedynki wagers and removes its four slot rows and their points. Settled payouts, teams and other segment data are preserved.
 - **Explicit destructive actions:** Reopening or directly navigating to a segment never resets it. Segment restart and full-game reset are separate admin-only endpoints with Polish UI confirmation. Full reset preserves active registrations and teams but restores their balances to 100 and resets game/segment state.
-- **Audited manual balances:** An exact chip balance change is server validated, uses `NUMERIC(20,4)`, records before/after/delta atomically, and is the only current operation allowed to add or remove virtual chips from the total.
+- **Audited chip balances:** Exact manual balance changes use `NUMERIC(20,4)` and record before/after/delta atomically. Manual changes and the fixed 1 z 10 placement rewards can change the total number of virtual chips.
 - **Future expansion seam:** Add a dedicated fixed-question module, focused database service functions, new admin-only Route Handlers, then client components for a future segment. Keep chips and game state mutations server-owned and extend the snapshot contract deliberately.
 
 ## Segment VII – 1 z 10 – podsumowanie 2026 roku
 
-W panelu prowadzącego wybierz **1 z 10 – podsumowanie 2026 roku**. Wskaż drużynę rozpoczynającą i drugą drużynę, a następnie naciśnij **Zatwierdź drużyny**. Każda drużyna ma wspólną pulę pięciu żyć. Zakłady można otworzyć przed startem.
+W jednej rozgrywce uczestniczą wszystkie cztery drużyny. W panelu **1 z 10 – podsumowanie 2026 roku** wskaż drużynę rozpoczynającą i naciśnij **Zatwierdź drużyny**. Pozostałe drużyny odpowiadają w kolejności z lobby. Każda drużyna ma wspólną pulę pięciu żyć.
 
-1. **Rozpocznij pojedynek** zamyka ewentualne zakłady. Drużyny odpowiadają ustnie na zmianę. Prowadzący wyświetla kolejne pytanie i może włączyć zegar odpowiedzi. Poprawna odpowiedź zachowuje życia, a błąd lub brak odpowiedzi odejmuje jedno życie odpowiadającej drużynie.
-2. Po ocenie prowadzący może odsłonić odpowiedź i cofnąć ocenę. Cofnięcie przywraca życie i możliwość ponownej oceny. Opublikowana odpowiedź pozostaje widoczna przy tym pytaniu. **Zatwierdź i przejdź dalej** zmienia turę albo otwiera ekran wyniku, gdy jedna drużyna straciła ostatnie życie.
-3. Prowadzący zatwierdza drużynę, która zachowała życia, i osobno rozlicza zakłady. Gracze i widownia widzą tę samą parę, aktualną turę, życia i opublikowane odpowiedzi.
+1. Po **Rozpocznij grę** drużyny odpowiadają ustnie po kolei. Prowadzący wyświetla pytanie i może włączyć zegar odpowiedzi. Poprawna odpowiedź zachowuje życia, a błąd lub brak odpowiedzi odejmuje jedno życie odpowiadającej drużynie.
+2. Po ocenie prowadzący może odsłonić odpowiedź i cofnąć ocenę. Cofnięcie przywraca życie i możliwość ponownej oceny. Opublikowana odpowiedź pozostaje widoczna przy tym pytaniu. **Zatwierdź i przejdź dalej** zapisuje miejsce drużyny, która straciła ostatnie życie, i przekazuje turę następnej drużynie z życiami.
+3. Pierwsza odpadająca drużyna zajmuje 4. miejsce, kolejna 3., a ostatnia 2. Prowadzący potwierdza zwycięstwo drużyny, która zachowała życie, i wybiera **Wypłać nagrody**. Wspólna plansza pokazuje aktualną turę, życia, opublikowane odpowiedzi, miejsca i wypłatę.
 
-Wcześniej zapisane rozgrywki indywidualne można dokończyć według zapisanych etapów, składu i zasad rozliczenia.
+Wcześniej zapisane pojedynki dwóch drużyn i rozgrywki indywidualne można dokończyć według ich etapów, składu i zasad rozliczenia zakładów.
 
 ### Bank i przegląd prowadzącego
 
@@ -395,9 +395,9 @@ Next.js Proxy odpowiada 404 pod ścieżką `/1z10/` przed obsługą plików stat
 
 ### Żetony, punkty i trwałość
 
-Aktywny gracz spoza pary, ujęty w składzie zapisanym przy zatwierdzeniu drużyn, może postawić raz 4 wirtualne żetony na jedną z nich. Trafienie oznacza zwrot 4 i zysk 4. Zapisany skład przegranej drużyny dzieli koszt zysków. Zapisany skład zwycięskiej drużyny dzieli nietrafione stawki. Reszta podziału jest rozdzielana po 0,0001 żetonu według ID. Potwierdzenie wygranej daje 1 punkt w klasyfikacji ogólnej. Prowadzący oddzielnie uruchamia **Rozlicz żetony**. Brak pokrycia albo przekroczone saldo blokują całą operację.
+Każdy aktywny w chwili wypłaty gracz zwycięskiej drużyny otrzymuje 15 żetonów, a każdy aktywny gracz drużyny z 2. miejsca otrzymuje 7 żetonów. Nagrody są dopisywane bezpośrednio do sald. Nowa gra jest rozgrywana bez opłat startowych i zakładów. Potwierdzenie wygranej daje zwycięskiej drużynie 1 punkt w klasyfikacji ogólnej. Przekroczenie limitu któregokolwiek salda blokuje całą wypłatę.
 
-`game_state.quiz_state` zapisuje tryb, parę, życia, aktywną drużynę, migawkę uprawnionych, kolejkę, zużyte ID, czas i zwycięzcę. `quiz_revision` chroni zapisy operacji, `quiz_bets` zapisuje cel drużynowy w `target_team_id` albo dawny cel indywidualny w `target_id`, a `quiz_chip_transfers` księguje zmiany sald. Schemat aktualizuje się przy pierwszym odczycie bazy. `POST /api/segment/one-z-ten` przyjmuje `{ revision, command }`. Nowa konfiguracja przyjmuje parę w `teamIds`, a zakład i zatwierdzenie wygranej przyjmują `teamId`. Polecenia gracza to `bet` oraz `buzz` dla zapisanej gry indywidualnej. Prowadzący wykonuje pozostałe polecenia. Pełny reset gry czyści bieżące dane quizu. Przejście do innego segmentu i powrót zachowują zapisany postęp.
+`game_state.quiz_state` zapisuje drużyny, życia, miejsca, kolejkę pytań, czas i zwycięzcę. `quiz_revision` chroni zapisy operacji. `quiz_chip_transfers` księguje zmiany sald, a `quiz_bets` przechowuje zakłady zapisanych wcześniej gier. `POST /api/segment/one-z-ten` przyjmuje `{ revision, command }`. `configure` wymaga czterech różnych ID drużyn w `teamIds` w kolejności odpowiadania. `confirm` przyjmuje `teamId`, a `settle` zapisuje rozliczenie, salda i audyt w jednej transakcji. Polecenia gracza `bet` i `buzz` obsługują odpowiednie zapisane wcześniej tryby. Pełny reset gry czyści dane quizu. Przełączenie segmentu zachowuje postęp.
 
 ## Segment VIII – FAMILIADA
 
@@ -512,7 +512,7 @@ Rozliczenie zapisuje w `game_state.finale_state.chipReward` identyfikator równy
 
 ## Testy integracyjne
 
-Po `npm run build` uruchom `npm run test:game`. Testy startują lokalny build z jednorazową bazą PostgreSQL w PGlite. Pokrywają pojedynek 1 z 10 od wyboru drużyn po rozliczenie, ochronę odpowiedzi oraz dokończenie zapisanej gry indywidualnej. Ustaw `GAME_TEST_BROWSER_MODULE` na ścieżkę do `index.mjs` z Playwright Core, żeby dołączyć testy układu TV i telefonu oraz wyboru drużyn i kategorii. `GAME_TEST_BROWSER_EXECUTABLE` może wskazywać zainstalowany Chrome albo Chromium. Testy obejmują dostęp do widoków wszystkich segmentów, katalog, zasoby i gotowość The Floor, rozliczenia zapisanych stawek 2, 4, 8 i 10 żetonów, historyczne wypłaty, punktację, obie złote gry, remis Kalamburów oraz sześciopytaniowy finał z nagrodą i jej odwróceniem.
+Po `npm run build` uruchom `npm run test:game`. Testy startują lokalny build z jednorazową bazą PostgreSQL w PGlite. Pokrywają rozgrywkę 1 z 10 czterech drużyn, jednokrotną wypłatę obu nagród, ochronę odpowiedzi oraz dokończenie zapisanych pojedynków i gier indywidualnych. Ustaw `GAME_TEST_BROWSER_MODULE` na ścieżkę do `index.mjs` z Playwright Core, żeby dołączyć testy układu TV i telefonu oraz wyboru drużyn i kategorii. `GAME_TEST_BROWSER_EXECUTABLE` może wskazywać zainstalowany Chrome albo Chromium. Testy obejmują dostęp do widoków wszystkich segmentów, katalog, zasoby i gotowość The Floor, rozliczenia zapisanych stawek 2, 4, 8 i 10 żetonów, historyczne wypłaty, punktację, obie złote gry, remis Kalamburów oraz sześciopytaniowy finał z nagrodą i jej odwróceniem.
 
 ## Documentation maintenance
 

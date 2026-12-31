@@ -1191,45 +1191,152 @@ test("Scenariusze gry w odizolowanej bazie PostgreSQL", { timeout: 180_000 }, as
     assert.ok((await (await request("/obserwator", { cookie: observer })).text()).includes(a.nickname));
   });
 
-  await t.test("1 z 10 – dwie drużyny, wspólne życia, tury i rozliczenie", async () => {
+  await t.test("1 z 10 – cztery drużyny, kolejność odpadania i nagrody", async () => {
     await post("/api/admin/game/reset", admin);
     await post("/api/game/start", admin);
     await setSegment("one-z-ten");
     const act = (action, data = {}, options) => command("one-z-ten", "quiz", action, data, options);
     const state = async (cookie) => (await status(cookie)).quiz;
     const before = await status();
+    const teamIds = ["ruby", "royal", "emerald", "onyx"];
     assert.equal(before.quiz.mode, "teams");
     assert.equal(before.quiz.stage, "setup");
-    await act("configure", { teamIds: ["ruby", "ruby"] }, { expected: 400 });
+    await act("configure", { teamIds: ["ruby", "royal"] }, { expected: 400 });
     await act("configure", { teamIds: ["ruby", "royal", "onyx"] }, { expected: 400 });
-    await act("configure", { teamIds: ["unknown", "royal"] }, { expected: 400 });
-    await act("configure", { teamIds: ["ruby", "royal"] }, { cookie: playerCookie, expected: 403 });
-    await act("configure", { teamIds: ["ruby", "royal"] }, { cookie: observer, expected: 403 });
+    await act("configure", { teamIds: ["ruby", "royal", "emerald", "emerald"] }, { expected: 400 });
+    await act("configure", { teamIds: ["ruby", "royal", "emerald", "unknown"] }, { expected: 400 });
+    await act("configure", { teamIds }, { cookie: playerCookie, expected: 403 });
+    await act("configure", { teamIds }, { cookie: observer, expected: 403 });
     if (browser) {
       const page = await browserPage(admin, { width: 1280, height: 900 }, "/admin");
       const submit = page.getByRole("button", { name: "Zatwierdź drużyny" });
       assert.ok(await submit.isDisabled());
       await page.getByLabel("Drużyna rozpoczynająca").selectOption("ruby");
-      assert.ok(await page.getByLabel("Druga drużyna").locator('option[value="ruby"]').isDisabled());
-      await page.getByLabel("Druga drużyna").selectOption("royal");
       page.once("dialog", (dialog) => dialog.accept());
       const saved = page.waitForResponse((response) => response.url().endsWith("/api/segment/one-z-ten"));
       await submit.click();
       assert.equal((await saved).status(), 200);
-      const duel = page.getByRole("list", { name: "Drużyny w pojedynku" });
-      await duel.getByText("Królowie Blefu", { exact: true }).waitFor();
-      assert.equal(await duel.getByText("5 z 5 żyć", { exact: true }).count(), 2);
+      const board = page.getByRole("list", { name: "Drużyny w grze" });
+      await board.getByText("Królowie Blefu", { exact: true }).waitFor();
+      assert.equal(await board.getByText("5 z 5 żyć", { exact: true }).count(), 4);
+      assert.equal(await page.getByRole("button", { name: "Otwórz zakłady" }).count(), 0);
       await page.context().close();
     } else {
-      await act("configure", { teamIds: ["ruby", "royal"] });
+      await act("configure", { teamIds });
     }
+    const ready = await state();
+    assert.deepEqual(ready.teams, teamIds.map((id) => ({ id, lives: 5 })));
+    await act("open-betting", {}, { expected: 409 });
+    await act("bet", { runId: ready.runId, teamId: "ruby" }, { cookie: playerCookie, expected: 409 });
+    await act("start");
+
+    const turns = [...Array.from({ length: 5 }, () => teamIds).flat(), "ruby", "emerald"];
+    for (const [index, teamId] of turns.entries()) {
+      await act("show");
+      const question = await state();
+      assert.equal(question.respondingTeamId, teamId);
+      if (index === 0 || index === 4) {
+        for (const cookie of [playerCookie, observer]) {
+          const visible = await state(cookie);
+          assert.deepEqual(visible.question, question.question);
+          assert.equal(visible.question.revealedAnswer, undefined);
+          assert.equal(visible.admin, undefined);
+        }
+      }
+      const verdict = teamId === "ruby" || index === 2 ? "correct" : index === 19 ? "timeout" : "wrong";
+      await act("judge", { verdict });
+      if (index === 0) {
+        await act("reveal");
+        assert.equal((await state(observer)).question.revealedAnswer, question.admin.answer);
+      }
+      if (index === 17) {
+        await act("undo");
+        assert.deepEqual((await state()).teams[1], { id: "royal", lives: 1 });
+        await act("judge", { verdict });
+      }
+      await act("advance");
+      if (index === 17) {
+        assert.equal((await state()).stage, "live");
+        assert.deepEqual((await state()).teams[1], { id: "royal", lives: 0, place: 4 });
+      }
+    }
+
+    assert.equal((await state()).stage, "result");
+    await act("confirm", { teamId: "emerald" }, { expected: 409 });
+    await act("confirm", { teamId: "ruby" });
+    const confirmed = await status(observer);
+    assert.deepEqual(confirmed.quiz.teams.map(({ place }) => place), [1, 4, 2, 3]);
+    assertPointChanges(before, confirmed, { ruby: 1 });
+    assert.equal(total(confirmed), total(before));
+    await act("settle", {}, { cookie: playerCookie, expected: 403 });
+    await act("settle", {}, { cookie: observer, expected: 403 });
+    await setSegment("the-floor");
+    await act("settle", {}, { expected: 409 });
+    await setSegment("one-z-ten");
+    const winner = before.players.find(({ teamId }) => teamId === "ruby");
+    const setWinnerBalance = (tokens) => post("/api/admin/players/chips", admin, { playerId: winner.id, tokens });
+    await setWinnerBalance("9999999999999999.9999");
+    const fullBalances = await status();
+    await act("settle", {}, { expected: 409 });
+    assert.deepEqual((await status()).players, fullBalances.players);
+    assert.equal((await state()).stage, "confirmed");
+    await setWinnerBalance(winner.tokens);
+    const revision = (await state()).revision;
+    const settlements = await Promise.all([
+      act("settle", {}, { expected: [200, 409], revision }),
+      act("settle", {}, { expected: [200, 409], revision }),
+    ]);
+    assert.deepEqual(settlements.map(({ status }) => status).sort(), [200, 409]);
+    await act("settle", {}, { expected: 409 });
+    const settled = await status(observer);
+    assert.equal(settled.quiz.stage, "settled");
+    assert.deepEqual(settled.quiz.teams, confirmed.quiz.teams);
+    let rewardTotal = 0n;
+    const expectedTransfers = [];
+    for (const player of before.players) {
+      const reward = player.teamId === "ruby" ? 150000n : player.teamId === "emerald" ? 70000n : 0n;
+      assert.equal(balance(settled, player) - balance(before, player), reward, player.nickname);
+      if (reward > 0) expectedTransfers.push({ player_id: String(player.id), delta: (reward / 10000n).toString() + ".0000" });
+      rewardTotal += reward;
+    }
+    const transfers = await fixtureQuery("SELECT player_id::TEXT, delta::TEXT FROM quiz_chip_transfers q WHERE run_id = $1 ORDER BY q.player_id", [ready.runId]);
+    assert.deepEqual(transfers, expectedTransfers.sort((left, right) => Number(left.player_id) - Number(right.player_id)));
+    assert.equal(total(settled) - total(before), rewardTotal);
+    assertPointChanges(before, settled, { ruby: 1 });
+    const tv = (await (await request("/obserwator", { cookie: observer })).text()).replaceAll("<!-- -->", "");
+    assert.match(tv, /Nagrody wypłacone/);
+    assert.match(tv, /1\. miejsce · \+15 żetonów na gracza/);
+    assert.match(tv, /2\. miejsce · Ruletkowi Rozbójnicy · \+7 żetonów na gracza/);
+    if (browser) {
+      for (const width of [390, 1280]) {
+        const page = await browserPage(observer, { width, height: 900 }, "/obserwator");
+        const board = page.getByRole("list", { name: "Drużyny w grze" });
+        const cards = await board.getByRole("listitem").all();
+        const boxes = await Promise.all(cards.map((card) => card.boundingBox()));
+        assert.equal(boxes.length, 4);
+        assert.equal(new Set(boxes.map(({ y }) => y)).size, width < 1000 ? 2 : 1);
+        assert.ok(boxes.every(({ x, width: cardWidth }) => x >= 0 && x + cardWidth <= width));
+        await page.context().close();
+      }
+    }
+  });
+
+  await t.test("1 z 10 – zgodność zapisanego pojedynku dwóch drużyn", async () => {
+    await post("/api/admin/game/reset", admin);
+    await post("/api/game/start", admin);
+    await setSegment("one-z-ten");
+    const act = (action, data = {}, options) => command("one-z-ten", "quiz", action, data, options);
+    const state = async (cookie) => (await status(cookie)).quiz;
+    const before = await status();
+    await act("configure", { teamIds: ["ruby", "royal", "emerald", "onyx"] });
+    await fixtureQuery("UPDATE game_state SET quiz_state = quiz_state #- '{play,teams,3}' #- '{play,teams,2}' WHERE id = 1");
     const ready = await state();
     assert.deepEqual(ready.teams, [{ id: "ruby", lives: 5 }, { id: "royal", lives: 5 }]);
     const [{ queue }] = await fixtureQuery("SELECT quiz_state->'queue' AS queue FROM game_state WHERE id = 1");
     assert.equal(queue.length, 104);
     assert.equal(new Set(queue).size, queue.length);
     const { runId } = ready;
-    await act("configure", { teamIds: ["royal", "ruby"] }, { expected: 409 });
+    await act("configure", { teamIds: ["royal", "ruby", "emerald", "onyx"] }, { expected: 409 });
     await act("show", {}, { expected: 409 });
     await act("open-betting");
     const correctBet = roster.emerald[0];

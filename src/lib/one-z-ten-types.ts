@@ -2,6 +2,7 @@ import type { TeamId } from "@/lib/types";
 
 export const QUIZ_TITLE = "1 z 10 – podsumowanie 2026 roku";
 export const QUIZ_LIVES = 5;
+export const QUIZ_TEAM_REWARDS = { first: 15, second: 7 } as const;
 export const QUIZ_CONTESTANTS = 10;
 export const QUIZ_FINAL_LIMIT = 40;
 export const QUIZ_POLL_INTERVAL_MS = 1_000;
@@ -78,7 +79,7 @@ export type TeamQuizSnapshot = Pick<IndividualQuizSnapshot,
   mode: "teams";
   stage: "setup" | "ready" | "betting" | "closed" | "live" | "result" | "confirmed" | "settled";
   step: "question" | "answer" | "review" | null;
-  teams: { id: TeamId; lives: number }[];
+  teams: { id: TeamId; lives: number; place?: number }[];
   respondingTeamId: TeamId | null;
   winnerTeamId: TeamId | null;
   bet: QuizBet<TeamId> | null;

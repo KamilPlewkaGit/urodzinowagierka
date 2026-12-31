@@ -1,1 +1,1 @@
-Plansza 1 z 10 pokazuje obie drużyny obok siebie z pięcioma lampkami oraz wyróżnieniem odpowiadającej strony. Zapisana gra indywidualna korzysta z siatki stanowisk. Układ dostosowuje się do widowni i telefonu oraz respektuje ustawienie ograniczonego ruchu.
+Plansza 1 z 10 wyświetla cztery drużyny w dwóch kolumnach na telefonie i w czterech od szerokości 1000 px. Lampki i obramowanie pokazują życia i aktywną turę. Zapisany pojedynek używa dwóch kolumn, a gra indywidualna siatki stanowisk. Animacje respektują ustawienie ograniczonego ruchu.
